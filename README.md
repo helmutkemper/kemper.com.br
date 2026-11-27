@@ -1389,9 +1389,9 @@ piece by piece, in HTTP/2. Of 69 deliberate mistakes put into the code, 68
 made a test fail at once; the one that did not, HTTPS listened for at the
 address meant for the other, got a test that does. Four more, one for each
 flag, were put into the program as built, and the script caught the four.
-What was not run: a certificate of Let's Encrypt, a real name, a browser
-other than Chrome, a container, and the scripts of AWS, which do not ask
-for HTTPS yet.
+What was not run: a certificate of Let's Encrypt, a real name and a browser
+other than Chrome. The server over HTTPS in a container is part of what
+"On AWS" tells.
 
 ### The visits
 
@@ -2177,11 +2177,14 @@ whoever built the image for the first time.
 bash deploy/aws/up.sh          # about ten minutes; prints the address and waits until it answers
 bash deploy/aws/status.sh      # what the machine is doing, in its own words
 bash deploy/aws/down.sh        # deletes everything, and checks that nothing is left
+
+DOMAIN=example.com bash deploy/aws/up.sh     # the same, at https://example.com (see "With a name, over HTTPS")
 ```
 
 `up.sh` creates one CloudFormation stack (`deploy/aws/stack.yaml`): a firewall
 rule that lets port 80 in, and one machine with a 30 GB disk. There is no SSH
-key, no fixed address, no permission given to the machine. When it starts, the
+key, no permission given to the machine, and no fixed address unless the site
+is given a name. When it starts, the
 machine installs Docker, clones the public repository, builds the image, runs
 `geosetup` (the extract comes straight from Geofabrik to it) and
 serves the site. `up.sh` needs the AWS CLI with credentials, and the code
@@ -2208,7 +2211,8 @@ guarding against is the machine nobody remembered: about US$ 80 a month. So:
 - if preparing the site fails, it ends itself in 30 minutes instead;
 - `down.sh` deletes the stack and then asks AWS for any machine, disk or
   firewall rule that still carries the name of the stack. It ends with
-  "nothing is left", or with the list of what is.
+  "nothing is left", or with the list of what is. The one thing it keeps,
+  and says it keeps, is the fixed address of a site with a name.
 
 São Paulo is the default because the people looking at the page are in
 Brazil; `AWS_REGION=us-east-1` is cheaper and farther. The 8 GB are for the
@@ -2227,11 +2231,72 @@ too, on an Intel processor, and `up.sh` picks the system image to match. The
 credits of that plan pay for it; the plan itself closes the account after
 six months.
 
-Limits: plain HTTP, on the address of the machine; open to anyone unless
-`ALLOWED_CIDR` says otherwise; and the server has no limit on how often it is
-asked, which is acceptable for hours, not for months. The system image is
-looked up when the stack is created, so `up.sh` run again weeks later may
-replace the machine, which then prepares everything again.
+Limits: without `DOMAIN`, plain HTTP, on the address of the machine; open
+to anyone unless `ALLOWED_CIDR` says otherwise. The count of the visits is
+not read from here yet: the machine is not given the key for it. The system
+image is looked up when the stack is created, so `up.sh` run again weeks
+later may replace the machine, which then prepares everything again.
+
+### With a name, over HTTPS
+
+```sh
+DOMAIN=example.com bash deploy/aws/up.sh
+```
+
+The site is then at `https://example.com`, with a certificate of Let's
+Encrypt for that name and for `www.example.com`; whoever comes without
+HTTPS, or by the name with `www`, is sent to it. It takes two runs the first
+time, because one step is done by hand, where the names of the domain are
+kept:
+
+1. **The first run reserves a fixed address and stops.** It prints the
+   address and the two entries the domain needs, both of type A: the name
+   and the name with `www`, leading to that address. No machine is created.
+   For a domain ending in `.br` the entries are made at registro.br, in the
+   advanced mode of the addressing of the domain.
+2. **Every run looks where the names lead**, with `dig`, before it creates
+   anything. While either name leads elsewhere, to two addresses, or also
+   has an address of the long kind (AAAA), it says which, and stops. Let's
+   Encrypt gives the certificate to whoever answers at the names: a machine
+   that is not there yet would be paid for and get none.
+3. **Once they lead to the address, the run goes on as always**, and the
+   machine does three things more as it starts. It waits until the fixed
+   address is its own; it asks Let's Encrypt for the certificate, with
+   certbot, from its official image; and it starts the server with that
+   certificate and `-site https://example.com` (see "Over HTTPS"). The
+   certificate is asked for first, before the ten minutes of building: when
+   it cannot be had, the machine says why and ends itself in 30 minutes.
+
+What it adds to the bill is the address. A public address costs US$ 0.005 an
+hour whoever has it, so with the machine up the fixed one costs what the
+other would; but it is kept when the machine is gone, so that the names go on
+leading to the site the next time, and kept it costs about US$ 3.60 a month.
+`down.sh` says so each time, `status.sh` too, and `RELEASE_ADDRESS=1 bash
+deploy/aws/down.sh` gives it back: the next address will be another, and the
+two entries have to be made again.
+
+- **The terms of Let's Encrypt are accepted by running it.** The machine
+  answers yes to [them](https://letsencrypt.org/repository/) in the name of
+  whoever runs `up.sh` with `DOMAIN`. No e-mail address is sent: an account
+  with none is made, at each start.
+- **A name gets few certificates a week.** Let's Encrypt gives
+  [five for the same names in seven days](https://letsencrypt.org/docs/rate-limits/),
+  and every machine asks for one. `TEST_CERTIFICATE=1` asks their staging
+  servers instead: the certificate is one no browser trusts, it does not
+  count, and everything else is the same. It is for trying the way there;
+  `up.sh` and `status.sh` take such a site as answering, and say what it is.
+- **The certificate outlives the machine.** The machine ends itself within
+  72 hours at most, and the certificate is good for longer: nothing renews
+  it. A machine made to stay up would need that, and the server started
+  again to take the new one.
+- **A machine keeps the name it started with.** It asks for the certificate
+  and starts the server once. `up.sh` with another `DOMAIN`, or with none,
+  while the stack is up, says so and changes nothing: `down.sh` first.
+- **With a name the site is open to anyone.** `ALLOWED_CIDR` cannot narrow
+  it: Let's Encrypt checks the names from addresses it does not publish.
+- **The address is found by a tag.** It is reserved outside the stack, with
+  the name of the stack and `-address` in its `Name`. Another `STACK` is
+  another address.
 
 How this was checked: without AWS. The template passes `cfn-lint`. The three
 scripts were run against a stand-in for the `aws` command that answers like
@@ -2245,6 +2310,25 @@ drawing its map from the internet) and with no extract to be had (it stopped,
 and moved its own end to 30 minutes). What no stand-in can show is AWS
 itself: the first real `up.sh` is the test of the template, of Amazon Linux,
 of the build of the image on that machine, and of the ten minutes.
+
+The site with a name was checked the same way, and no further. The three
+scripts, against stand-ins for `aws`, `curl` and `dig`: 154 checks, among
+them every way the names can fail to lead to the address, a stack that is
+up under another name, an address that cannot be reserved or given back,
+and, without `DOMAIN`, the same questions to AWS and the same words as the
+scripts had before. The script of the machine, taken out of the template and
+run as root with real Docker: 58 checks. The image there is a stand-in made
+without the network, with the programs of this repository, the same user
+and the same command; Let's Encrypt is a stand-in that leaves the files as
+certbot does, links included, signed in three steps; the address service of
+the machine is another. With them the server came up in its container over
+HTTPS, read the certificate from the folder that is its own, answered in
+HTTP/2 with the certificate verified, and sent port 80 and the name with
+`www` to the site; an address that never became the machine's, and a
+certificate refused, ended the script before anything was built, with its
+end moved to 30 minutes. Not run: AWS, Let's Encrypt and certbot
+themselves, the entries of a real domain, and the bash of macOS, which is
+older than the one the scripts were run with.
 
 ## Where the questions have answers
 

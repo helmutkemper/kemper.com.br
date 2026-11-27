@@ -36,5 +36,7 @@ COPY --from=build /out/ /usr/local/bin/
 COPY --from=build --chown=65532:65532 /data /data
 VOLUME /data
 WORKDIR /data
-EXPOSE 8080
+# 8080 is the site; 8443 is the site over HTTPS, for who starts the server
+# with a certificate (see "Over HTTPS" in the README).
+EXPOSE 8080 8443
 CMD ["geoserver", "-data", "/data", "-addr", ":8080"]

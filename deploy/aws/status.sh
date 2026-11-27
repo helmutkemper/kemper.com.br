@@ -4,7 +4,9 @@
 #
 # Says how the demo on AWS is: the stack, the machine, whether the site
 # answers, and the last lines the machine wrote while preparing itself. That
-# is where to look when the site takes long to answer.
+# is where to look when the site takes long to answer. And, stack or no
+# stack, whether a fixed address is reserved for the site, since that one
+# costs a little for as long as it is kept.
 #
 # Environment, as for up.sh:
 #   AWS_REGION   where the stack is     (default: sa-east-1)
@@ -26,13 +28,26 @@ command -v aws >/dev/null 2>&1 || fail "aws is not installed"
 aws sts get-caller-identity --query Account --output text >/dev/null 2>&1 ||
 	fail "the AWS CLI has no working credentials: run \"aws configure\" (or \"aws sso login\") first"
 
+# reserved says whether a fixed address is kept for the site of this stack.
+reserved() {
+	local allocation address
+	read -r allocation address <<<"$(aws --region "$region" ec2 describe-addresses \
+		--filters "Name=tag:Name,Values=$stack-address" \
+		--query 'Addresses[0].[AllocationId, PublicIp]' --output text 2>/dev/null || true)"
+	case "$allocation" in
+	eipalloc-*) echo "address:  $address is reserved for the site: US\$0.005 an hour while it is kept, machine or no machine (RELEASE_ADDRESS=1 with down.sh gives it back)" ;;
+	esac
+}
+
 stack_status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
 	--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
 if [ -z "$stack_status" ]; then
 	echo "there is no stack called $stack in $region: this demo is not up there"
+	reserved
 	exit 0
 fi
 echo "stack:    $stack in $region: $stack_status"
+reserved
 
 output() {
 	aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
@@ -52,6 +67,8 @@ case "$state" in
 pending | running)
 	if curl --silent --fail --max-time 5 --output /dev/null "$url"; then
 		echo "site:     $url answers"
+	elif [ "${url#https://}" != "$url" ] && curl --silent --fail --max-time 5 --insecure --output /dev/null "$url"; then
+		echo "site:     $url answers, with a certificate that is not trusted here: a test certificate, if that is what was asked for"
 	else
 		echo "site:     $url does not answer yet"
 	fi

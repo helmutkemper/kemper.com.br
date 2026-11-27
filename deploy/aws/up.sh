@@ -7,13 +7,26 @@
 # the index, fetches the map of the city and serves the site on port 80.
 # Then it waits until the site answers, which takes about ten minutes.
 #
-# The machine costs money while it exists. down.sh deletes everything; and
-# the machine ends itself HOURS_TO_LIVE hours after it starts, whether or not
-# anybody remembers.
+# With DOMAIN the site has a name and is served over HTTPS:
+#
+#   DOMAIN=example.com bash deploy/aws/up.sh
+#
+# The first time, that reserves a fixed address, says which two entries the
+# names of the domain need, and stops: nothing else is created until the
+# names lead to the address. From then on it brings the site up at
+# https://example.com, with a certificate the machine asks Let's Encrypt
+# for, as it starts, for that name and for www.example.com. Running this
+# with DOMAIN accepts, in your name, the terms of Let's Encrypt
+# (https://letsencrypt.org/repository/); no e-mail address is sent to them.
+#
+# The machine costs money while it exists. down.sh deletes everything but
+# the fixed address, which costs a little while it is kept; and the machine
+# ends itself HOURS_TO_LIVE hours after it starts, whether or not anybody
+# remembers.
 #
 # Needs the AWS CLI, version 2, with credentials ("aws configure"), git and
-# curl. The code the machine builds is the one in the repository, not the
-# one in this folder: commit and push first.
+# curl, and with DOMAIN also dig. The code the machine builds is the one in
+# the repository, not the one in this folder: commit and push first.
 #
 # Environment, all optional:
 #   AWS_REGION      where the machine runs       (default: sa-east-1, São Paulo)
@@ -26,6 +39,11 @@
 #   ALLOWED_CIDR    who may open the site        (default: 0.0.0.0/0, anyone)
 #   MAP_BBOX        region of the map            (default: Porto Alegre)
 #   WAIT_MINUTES    how long to wait for the site (default: 30)
+#   DOMAIN          the name of the site, as example.com, without www: the site is then served
+#                   over HTTPS at that name                (default: none, and no HTTPS)
+#   TEST_CERTIFICATE  1 for a test certificate, which no browser trusts and which does not count
+#                   towards the five real ones a name may have in a week: for trying the way
+#                   there                                  (default: 0)
 
 set -euo pipefail
 
@@ -37,6 +55,8 @@ hours="${HOURS_TO_LIVE:-6}"
 cidr="${ALLOWED_CIDR:-0.0.0.0/0}"
 bbox="${MAP_BBOX:--51.35,-30.27,-50.95,-29.85}"
 wait_minutes="${WAIT_MINUTES:-30}"
+domain="$(printf '%s' "${DOMAIN:-}" | tr '[:upper:]' '[:lower:]')"
+test_certificate="${TEST_CERTIFICATE:-0}"
 
 fail() {
 	echo "error: $*" >&2
@@ -55,6 +75,24 @@ status="${others}bash \"$here/status.sh\""
 for tool in aws git curl; do
 	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
 done
+
+# What is wrong with the name is said before anything is asked of AWS.
+case "$test_certificate" in
+0 | 1) ;;
+*) fail "TEST_CERTIFICATE is 1 or 0, and \"$test_certificate\" is neither" ;;
+esac
+if [ -n "$domain" ]; then
+	printf '%s\n' "$domain" | grep -Eq '^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$' ||
+		fail "DOMAIN is a name such as example.com, and \"$domain\" is not"
+	case "$domain" in
+	www.*) fail "DOMAIN is the name without www: the certificate is for ${domain#www.} and for $domain, and who comes by the second is sent to the first" ;;
+	esac
+	[ "$cidr" = "0.0.0.0/0" ] ||
+		fail "with DOMAIN the site is open to anyone: Let's Encrypt checks the name from addresses it does not tell, so ALLOWED_CIDR cannot be $cidr"
+	command -v dig >/dev/null 2>&1 || fail "dig is not installed: it is how this script sees where the names lead"
+elif [ "$test_certificate" = "1" ]; then
+	fail "TEST_CERTIFICATE is for a site with a name: give DOMAIN too"
+fi
 
 account="$(aws sts get-caller-identity --query Account --output text 2>/dev/null)" ||
 	fail "the AWS CLI has no working credentials: run \"aws configure\" (or \"aws sso login\") first"
@@ -138,15 +176,116 @@ ROLLBACK_COMPLETE | *_FAILED)
 		fail "the stack $stack is there, but its machine is gone (${state:-not found}): it ended itself. Delete the stack, then run this again:  $down"
 		;;
 	esac
+	# The machine asks for its certificate and starts its server once, as it
+	# starts: a machine that is up cannot be given a name, or another one.
+	parameter() {
+		aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
+			--query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterValue" --output text 2>/dev/null || true
+	}
+	up_as="$(parameter SiteName)"
+	[ "$up_as" != "None" ] || up_as=""
+	is_now="without a name"
+	[ -z "$up_as" ] || is_now="as $up_as"
+	asked="a site without a name"
+	[ -z "$domain" ] || asked="$domain"
+	[ "$up_as" = "$domain" ] ||
+		fail "the stack $stack is up $is_now, and this asks for $asked. Delete it, then run this again:  $down"
+	if [ -n "$domain" ]; then
+		kind="$(parameter TestCertificate)"
+		wanted="false"
+		[ "$test_certificate" = "0" ] || wanted="true"
+		[ "$kind" = "$wanted" ] ||
+			fail "the stack $stack is up with another kind of certificate (test certificate: $kind). Delete it, then run this again:  $down"
+	fi
 	echo "the stack $stack is already up: nothing is created, unless something was changed"
 	;;
 esac
+
+# --- which address, when the site has a name ----------------------------------------
+
+# The names of the domain lead to an address, and are changed by hand: so the
+# address is one that stays, reserved outside the stack, which comes and
+# goes. It carries the name of the stack in a tag, and is looked for by it.
+allocation=""
+address=""
+if [ -n "$domain" ]; then
+	read -r allocation address <<<"$(aws --region "$region" ec2 describe-addresses \
+		--filters "Name=tag:Name,Values=$stack-address" \
+		--query 'Addresses[0].[AllocationId, PublicIp]' --output text 2>/dev/null || true)"
+	if [ -z "$allocation" ] || [ "$allocation" = "None" ]; then
+		read -r allocation address <<<"$(aws --region "$region" ec2 allocate-address --domain vpc \
+			--tag-specifications "ResourceType=elastic-ip,Tags=[{Key=Name,Value=$stack-address},{Key=project,Value=portfolio-geo}]" \
+			--query '[AllocationId, PublicIp]' --output text || true)"
+		case "$allocation" in
+		eipalloc-*) ;;
+		*) fail "no fixed address could be reserved in $region (an account has five of them, unless it asked for more)" ;;
+		esac
+		echo "address:  $address, reserved now for $domain. It costs US\$0.005 an hour from now on, machine or no machine,"
+		echo "          until it is given back:  RELEASE_ADDRESS=1 $down"
+	fi
+
+	# Where the names lead, as the resolvers of this machine see it. A name
+	# with a second address, or with one of the long kind (AAAA), would have
+	# Let's Encrypt knock at a door that is not the machine's.
+	leads_to() {
+		dig +short "$1" A 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+){3}$' | sort -u | tr '\n' ' ' | sed 's/ $//' || true
+	}
+	long_kind() {
+		dig +short "$1" AAAA 2>/dev/null | grep ':' | sort -u | tr '\n' ' ' | sed 's/ $//' || true
+	}
+	astray=""
+	for name in "$domain" "www.$domain"; do
+		now_at="$(leads_to "$name")"
+		also="$(long_kind "$name")"
+		if [ "$now_at" != "$address" ]; then
+			astray="$astray
+  $name leads to ${now_at:-nothing}"
+		elif [ -n "$also" ]; then
+			astray="$astray
+  $name also has an address of the long kind (AAAA: $also), which is not the machine's: remove that entry"
+		fi
+	done
+	if [ -n "$astray" ]; then
+		cat >&2 <<END
+
+the names do not lead to $address yet, as seen from this machine:$astray
+
+Where the names of the domain are kept (for a domain ending in .br, at
+registro.br), make these two entries, and leave no other of type A or AAAA
+for the two names:
+
+  $domain        type A    $address
+  www.$domain    type A    $address
+
+Then run this again. It goes on when both of these show $address, which
+takes from minutes to some hours after the entries are saved:
+
+  dig +short $domain
+  dig +short www.$domain
+
+No machine was created, and nothing is being paid for but the address.
+END
+		exit 1
+	fi
+fi
 
 # --- create ---------------------------------------------------------------------------
 
 echo "account:  $account, region $region"
 echo "code:     $repo_url at $ref (${remote_commit:0:12})"
 echo "machine:  $instance_type ($processor), ends itself after $hours hours; open to $cidr"
+certificate="false"
+insecure=""
+if [ -n "$domain" ]; then
+	if [ "$test_certificate" = "1" ]; then
+		certificate="true"
+		# What waits for the site below has to take a certificate nobody trusts.
+		insecure="--insecure"
+		echo "site:     https://$domain, at the address $address, with a TEST certificate: browsers will refuse it"
+	else
+		echo "site:     https://$domain, at the address $address, with a certificate of Let's Encrypt for it and for www.$domain"
+	fi
+fi
 echo "creating the stack $stack (a minute or two)..."
 
 if ! aws --region "$region" cloudformation deploy \
@@ -156,7 +295,8 @@ if ! aws --region "$region" cloudformation deploy \
 	--tags project=portfolio-geo \
 	--parameter-overrides \
 	"RepoUrl=$repo_url" "RepoRef=$ref" "InstanceType=$instance_type" \
-	"HoursToLive=$hours" "AllowedCidr=$cidr" "MapBox=$bbox" "SystemImage=$system_image"; then
+	"HoursToLive=$hours" "AllowedCidr=$cidr" "MapBox=$bbox" "SystemImage=$system_image" \
+	"SiteName=$domain" "SiteAddressAllocation=$allocation" "SiteAddress=$address" "TestCertificate=$certificate"; then
 	echo "what failed, by the account of CloudFormation:" >&2
 	aws --region "$region" cloudformation describe-stack-events --stack-name "$stack" \
 		--query "StackEvents[?contains(ResourceStatus, 'FAILED')].[LogicalResourceId, ResourceStatusReason]" \
@@ -183,7 +323,8 @@ END
 started="$(date +%s)"
 deadline=$((started + wait_minutes * 60))
 last_note="$started"
-until curl --silent --fail --max-time 5 --output /dev/null "$url"; do
+# shellcheck disable=SC2086 # $insecure is one option or none
+until curl --silent --fail --max-time 5 $insecure --output /dev/null "$url"; do
 	now="$(date +%s)"
 	if [ "$now" -ge "$deadline" ]; then
 		echo "the site did not answer in $wait_minutes minutes. The machine is still up, and still costs." >&2
