@@ -1,0 +1,36 @@
+<!-- The window that stands over a page of the site while the site is being
+     set up. The server puts this at the end of the page, which it sends
+     without its scripts: what the page looks like, with nothing to do in it.
+     What the window shows is the page of the setup, at /instalacao/, which
+     tells this one how tall it is and when the site is there. -->
+<dialog id="installing-popup" aria-label="Instalação do site">
+  <iframe src="/instalacao/" title="Instalação do site"></iframe>
+</dialog>
+<style>
+  #installing-popup {
+    width: min(36rem, calc(100vw - 1.5rem)); max-width: none; max-height: none;
+    padding: 0; border: 0; border-radius: 6px; overflow: hidden;
+    background: #ffffff; box-shadow: 0 1.2rem 4rem rgba(16, 49, 59, 0.4);
+  }
+  #installing-popup::backdrop { background: rgba(16, 49, 59, 0.6); }
+  #installing-popup iframe { display: block; width: 100%; height: 20rem; max-height: calc(100vh - 1.5rem); max-height: calc(100dvh - 1.5rem); border: 0; }
+</style>
+<script>
+'use strict';
+(() => {
+  const popup = document.getElementById('installing-popup');
+  const frame = popup.querySelector('iframe');
+  // It is not for the visitor to close: Esc does nothing.
+  popup.addEventListener('cancel', (event) => event.preventDefault());
+  // A window opened this way keeps the rest of the page out of reach of the
+  // pointer and of the keyboard. The page is not to scroll under it either.
+  popup.showModal();
+  document.documentElement.style.overflow = 'hidden';
+  window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin || event.source !== frame.contentWindow || !event.data) return;
+    if (event.data.installHeight > 0) frame.style.height = event.data.installHeight + 'px';
+    // The site is there: this address is a page of it now, scripts and all.
+    if (event.data.installed) { popup.close(); location.reload(); }
+  });
+})();
+</script>

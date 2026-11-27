@@ -1,0 +1,4 @@
+/data/
+*.osm.pbf
+visits.csv
+visits.csv.new

@@ -1,0 +1,954 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Observabilidade, por Helmut Kemper</title>
+<meta name="description" content="O que o servidor deste site respondeu desde que subiu: quantos pedidos cada consulta recebeu, quanto tempo levaram e quantos bytes foram e vieram.">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/site-fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<style>
+  /* The colours and the typeface come from the stylesheet of the site; here
+     is what only this page has. Addresses are shown as they go over the
+     wire, in a face where every letter has the same width. */
+  :root { --code: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; --bad: #a3261d; }
+  code, .code { font-family: var(--code); font-size: 0.875em; }
+  .soft { color: var(--soft); }
+  .small { font-size: 0.875rem; }
+  .plain { border: 0; background: none; padding: 0; font: inherit; color: var(--tide); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 0.18em; cursor: pointer; }
+  .plain:hover { color: var(--ink); }
+
+  .top { padding: clamp(2.2rem, 6vw, 4rem) 0 0; }
+  .top h1 { margin: 0; font-size: clamp(1.9rem, 4.6vw, 3rem); line-height: 1.05; font-weight: 760; font-stretch: 122%; letter-spacing: -0.02em; }
+  .top .lead { max-width: var(--measure); margin: 0.7rem 0 0; }
+
+  /* The totals: a few figures side by side. The beacon marks them as read
+     from the server a moment ago, as on the home page. */
+  .totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1.1rem 2rem; max-width: 58rem; margin: clamp(1.6rem, 4vw, 2.2rem) 0 0; padding-left: 1.1rem; border-left: 3px solid var(--beacon); }
+  @media (max-width: 760px) { .totals { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .totals.bad { border-left-color: var(--bad); }
+  .totals div { min-width: 0; }
+  .totals dt { color: var(--soft); font-size: 0.92rem; }
+  .totals dd { margin: 0.1rem 0 0; font-size: 1.75rem; line-height: 1.15; }
+  .reading { margin: 0.8rem 0 0; max-width: none; }
+  .reading .failure { color: var(--bad); }
+
+  /* What each endpoint answered, as a table: it is one. On a narrow window
+     the table keeps its width and is moved sideways. */
+  .wide { overflow-x: auto; margin: 1.2rem 0 0; }
+  .answered { border-collapse: collapse; width: 100%; min-width: 54rem; font-size: 0.95rem; }
+  .answered th, .answered td { padding: 0.55rem 0 0.55rem 1.4rem; border-top: 1px solid var(--mist); text-align: right; vertical-align: baseline; white-space: nowrap; }
+  .answered th:first-child, .answered td:first-child { padding-left: 0; text-align: left; }
+  .answered thead th { border-top: 0; color: var(--soft); font-size: 0.85rem; font-weight: 600; vertical-align: bottom; }
+  .answered thead .unit { display: block; font-weight: 400; }
+  .answered tbody th { font-weight: 400; }
+  .answered tbody th .method { display: inline-block; min-width: 2.9rem; color: var(--soft); font: 0.75rem var(--code); }
+  .answered tbody th .about { color: var(--soft); font-size: 0.85rem; }
+  .answered td { font-variant-numeric: tabular-nums lining-nums; font-stretch: 88%; }
+  .answered tbody tr.idle th, .answered tbody tr.idle td { color: var(--soft); }
+  .answered td.wrong { color: var(--bad); font-weight: 600; }
+  .answered tfoot th, .answered tfoot td { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--mist); font-weight: 600; }
+  section > .note { margin-top: 1rem; }
+
+  /* Where the table does not fit, each endpoint is a block: its name, and
+     under it its figures, each with the name of its column over it. The
+     heads stay in the page for whoever hears it read. An endpoint nobody
+     asked takes one line. */
+  @media (max-width: 880px) {
+    .wide { overflow-x: visible; }
+    .answered, .answered tbody, .answered tfoot { display: block; min-width: 0; }
+    .answered thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    .answered tr { display: grid; grid-template-columns: repeat(auto-fill, minmax(6.4rem, 1fr)); gap: 0.4rem 1rem; padding: 0.75rem 0; border-top: 1px solid var(--mist); }
+    .answered th, .answered td { display: block; padding: 0; border: 0; text-align: left; white-space: normal; }
+    .answered tbody th, .answered tfoot th { grid-column: 1 / -1; overflow-wrap: anywhere; }
+    .answered td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 0.78rem; font-stretch: 100%; font-weight: 400; }
+    .answered td:empty, .answered tbody tr.idle td { display: none; }
+    .answered tbody tr.idle th::after { content: " · nenhum pedido"; font-size: 0.85rem; }
+    .answered tfoot tr { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--mist); }
+    .answered tfoot th, .answered tfoot td { border: 0; }
+  }
+
+  /* The last hour, minute by minute: three small charts over the same sixty
+     minutes, one for each thing measured, because each has a scale of its
+     own. The two colours that tell series apart were checked for people who
+     see colours differently; the red is the one failures have in the table. */
+  :root { --series: #028a9b; --series-deep: #0b4f58; }
+  .hour { position: relative; max-width: 58rem; margin: 1.3rem 0 0; }
+  .hour:focus-visible { outline-offset: 8px; }
+  .chart { margin: 0 0 1.5rem; }
+  .chart figcaption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.15rem 1.4rem; font-size: 0.95rem; font-weight: 650; }
+  .chart .legend { display: inline-flex; flex-wrap: wrap; gap: 0.15rem 1.1rem; font-size: 0.85rem; font-weight: 400; color: var(--soft); }
+  .key { display: inline-block; width: 0.65rem; height: 0.65rem; margin-right: 0.4rem; border-radius: 2px; background: var(--series); }
+  .key.line { width: 1.1rem; height: 2px; border-radius: 1px; vertical-align: 0.28em; }
+  .key.deep { background: var(--series-deep); }
+  .key.wrong { background: var(--bad); }
+  .chart svg { display: block; width: 100%; margin-top: 0.35rem; overflow: visible; touch-action: pan-y; }
+  .chart svg text { font: 0.72rem var(--text); fill: var(--soft); font-variant-numeric: tabular-nums lining-nums; }
+  .chart .rule { stroke: var(--mist); stroke-width: 1; }
+  .chart .floor { stroke: var(--soft); stroke-width: 1; }
+  .chart .before { fill: var(--mist); opacity: 0.35; }
+  .chart .mark { fill: var(--series); }
+  .chart .mark.wrong { fill: var(--bad); }
+  .chart .going { opacity: 0.55; }
+  .chart .trace { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .trace.deep { stroke: var(--series-deep); }
+  .chart .dot { fill: var(--series); stroke: var(--paper); stroke-width: 2; }
+  .chart .dot.deep { fill: var(--series-deep); }
+  .chart .cross { stroke: var(--ink); stroke-width: 1; }
+  .tip { position: absolute; z-index: 2; min-width: 12.5rem; padding: 0.5rem 0.7rem; background: var(--sheet); border: 1px solid var(--mist); border-radius: 3px; font-size: 0.85rem; line-height: 1.45; pointer-events: none; }
+  .tip .when { margin: 0 0 0.25rem; color: var(--soft); }
+  .tip p { margin: 0; color: var(--soft); white-space: nowrap; }
+  .tip strong { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums lining-nums; }
+  .tip .slot { display: inline-block; width: 1.5rem; } /* the marks differ in width; the values start at the same place */
+  .tip .key { margin-right: 0; }
+  .tip .key.none { background: none; }
+  details.same { margin: 0.4rem 0 0; }
+  details.same summary { cursor: pointer; color: var(--tide); font-size: 0.92rem; width: fit-content; }
+  .minutes { border-collapse: collapse; width: 100%; min-width: 44rem; margin: 0.8rem 0 0; font-size: 0.9rem; }
+  .minutes th, .minutes td { padding: 0.35rem 0 0.35rem 1.2rem; border-top: 1px solid var(--mist); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums lining-nums; }
+  .minutes th:first-child, .minutes td:first-child { padding-left: 0; text-align: left; }
+  .minutes thead th { border-top: 0; color: var(--soft); font-size: 0.85rem; font-weight: 600; }
+  .minutes tbody th { font-weight: 400; }
+  .minutes tr.idle td, .minutes tr.idle th { color: var(--soft); }
+
+  /* The files of the data folder: a short table, and beside each size the
+     part of the whole it is, as a figure and as a bar that starts where all
+     the others start. */
+  .files { border-collapse: collapse; width: 100%; max-width: 46rem; margin: 1.2rem 0 0; font-size: 0.95rem; }
+  .files th, .files td { padding: 0.5rem 0 0.5rem 1.4rem; border-top: 1px solid var(--mist); text-align: right; vertical-align: baseline; white-space: nowrap; }
+  .files th:first-child, .files td:first-child { padding-left: 0; text-align: left; }
+  .files thead th { border-top: 0; color: var(--soft); font-size: 0.85rem; font-weight: 600; }
+  .files thead th:nth-child(2), .files thead th:nth-child(4) { text-align: left; }
+  .files tbody th { font-weight: 400; }
+  .files tbody th .kind { display: none; color: var(--soft); font-size: 0.85rem; }
+  .files td { font-variant-numeric: tabular-nums lining-nums; font-stretch: 88%; }
+  .files td.kind { text-align: left; color: var(--soft); font-stretch: 100%; }
+  .files td.part { width: 38%; }
+  .files .share { display: flex; align-items: center; gap: 0.6rem; }
+  .files .share .figure-of { flex: 0 0 3.6rem; text-align: right; }
+  .files .share .bar { flex: 1; height: 0.4rem; }
+  .files .share .bar span { display: block; height: 100%; min-width: 1px; background: var(--tide); border-radius: 0 2px 2px 0; }
+  .files tfoot th, .files tfoot td { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--mist); font-weight: 600; }
+  @media (max-width: 620px) {
+    .files td.kind, .files thead th:nth-child(2), .files .share .bar { display: none; }
+    .files tbody th .kind { display: block; }
+    .files td.part { width: auto; }
+    .files .share .figure-of { flex: 1; }
+    .files th, .files td { padding-left: 0.9rem; }
+    .files tbody th { white-space: normal; overflow-wrap: anywhere; }
+    .files thead th:nth-child(4) { text-align: right; white-space: normal; }
+  }
+
+  /* What the program holds: a few things, each with its figure. */
+  .facts { border-collapse: collapse; width: 100%; max-width: 34rem; margin: 1.2rem 0 0; font-size: 0.95rem; }
+  .facts th, .facts td { padding: 0.5rem 0; border-top: 1px solid var(--mist); vertical-align: baseline; }
+  .facts tr:last-child th, .facts tr:last-child td { border-bottom: 1px solid var(--mist); }
+  .facts th { text-align: left; font-weight: 400; padding-right: 1.4rem; }
+  .facts td { text-align: right; font-variant-numeric: tabular-nums lining-nums; font-stretch: 88%; }
+  .facts td .soft { font-stretch: 100%; }
+
+  section > h3 { margin: 1.6rem 0 0; font-size: 1rem; font-weight: 650; }
+  .sent { margin: 0.8rem 0 0; padding: 0.5rem 0.65rem; max-width: 46rem; background: var(--sheet); border: 1px solid var(--mist); border-radius: 3px; overflow-wrap: anywhere; }
+  .sent a { color: var(--ink); text-decoration: none; }
+  .sent a:hover { text-decoration: underline; }
+  pre { margin: 0.8rem 0 0; padding: 0.65rem; max-width: 46rem; max-height: 26rem; overflow: auto; background: var(--sheet); border: 1px solid var(--mist); border-radius: 3px; font: 0.78rem/1.5 var(--code); white-space: pre; tab-size: 2; }
+</style>
+</head>
+<body>
+
+<!-- The texts of this page are meant to be edited by hand, here. The numbers
+     are filled in by the script at the end, from what the server answers. -->
+
+<header class="masthead">
+  <a class="name" href="/">Helmut Kemper</a>
+  <nav aria-label="Site">
+    <a href="/#demonstracoes">Demonstrações</a>
+    <a href="/observabilidade/" aria-current="page">Observabilidade</a>
+  </nav>
+</header>
+
+<main class="page">
+  <div class="top">
+    <h1>Observabilidade</h1>
+    <p class="lead">O que este servidor respondeu desde que subiu, consulta por consulta: quantos pedidos, quanto tempo levaram e quantos bytes foram e vieram.</p>
+
+    <dl class="totals" id="totals">
+      <div><dt>Pedidos respondidos</dt><dd class="figure" id="total-requests">…</dd></div>
+      <div><dt>Com erro</dt><dd class="figure" id="total-errors">…</dd></div>
+      <div><dt>Enviado</dt><dd class="figure" id="total-sent">…</dd></div>
+      <div><dt>Recebido</dt><dd class="figure" id="total-received">…</dd></div>
+      <div><dt>Contando há</dt><dd class="figure" id="total-since">…</dd></div>
+      <div><dt>Memória do programa</dt><dd class="figure" id="total-memory">…</dd></div>
+      <div><dt>Dados em disco</dt><dd class="figure" id="total-disk">…</dd></div>
+      <div><dt>Livre no disco</dt><dd class="figure" id="total-free">…</dd></div>
+    </dl>
+    <p class="reading soft small"><span id="reading" role="status">Perguntando ao servidor…</span> <button class="plain" type="button" id="pause" hidden>pausar</button></p>
+  </div>
+
+  <section>
+    <h2>Por consulta</h2>
+    <p class="lead">Uma linha para cada endpoint da API. Os tempos são do servidor: do momento em que o pedido chega até a resposta ser entregue à conexão.</p>
+    <div class="wide">
+      <!-- The roles say again what the elements already are: on a narrow
+           window the table is laid out as blocks, and a browser then forgets
+           that it is a table unless it is told. -->
+      <table class="answered" role="table">
+        <thead role="rowgroup">
+          <tr role="row">
+            <th scope="col" role="columnheader">Consulta</th>
+            <th scope="col" role="columnheader">Pedidos</th>
+            <th scope="col" role="columnheader">Recusados <span class="unit">4xx</span></th>
+            <th scope="col" role="columnheader">Falhas <span class="unit">5xx</span></th>
+            <th scope="col" role="columnheader">Mediana <span class="unit">ms</span></th>
+            <th scope="col" role="columnheader">95% <span class="unit">ms</span></th>
+            <th scope="col" role="columnheader">Mais lento <span class="unit">ms</span></th>
+            <th scope="col" role="columnheader">Enviado</th>
+            <th scope="col" role="columnheader">Recebido</th>
+          </tr>
+        </thead>
+        <tbody id="rows" role="rowgroup"></tbody>
+        <tfoot role="rowgroup">
+          <tr role="row">
+            <th scope="row" role="rowheader">Total</th>
+            <td role="cell" id="foot-requests" data-label="Pedidos"></td><td role="cell" id="foot-client" data-label="Recusados (4xx)"></td><td role="cell" id="foot-server" data-label="Falhas (5xx)"></td>
+            <td role="cell"></td><td role="cell"></td><td role="cell"></td>
+            <td role="cell" id="foot-sent" data-label="Enviado"></td><td role="cell" id="foot-received" data-label="Recebido"></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <p class="note">Recusado é o pedido errado ou sem resposta possível; falha é erro do servidor. A mediana e os 95% saem de um histograma e podem errar até um oitavo do valor; o mais lento é exato. Enviado e recebido contam o corpo das respostas e dos pedidos, sem os cabeçalhos.</p>
+    <p class="note">Só os totais são guardados: nada sobre quem pediu, nem sobre o que foi pedido. Eles ficam na memória e voltam a zero quando o servidor reinicia. As páginas e o mapa ainda não entram na conta.</p>
+    <h3>Pedido</h3>
+    <p class="sent code">GET <a href="/v1/metrics/requests">/v1/metrics/requests</a></p>
+    <h3>Retorno json</h3>
+    <pre id="raw"></pre>
+  </section>
+
+  <section>
+    <h2>A última hora</h2>
+    <p class="lead">As consultas da API em cada minuto da última hora. Os endpoints de métricas, que esta página lê sem parar, ficam fora desta conta: senão ela mediria a si mesma.</p>
+    <!-- The three charts are drawn by the script, at the width they have. The
+         table under them has the same numbers, for whoever cannot use a chart. -->
+    <div class="hour" id="hour" tabindex="0" role="group" aria-label="Gráficos da última hora. Com as setas para a esquerda e para a direita, um minuto de cada vez.">
+      <figure class="chart">
+        <figcaption>Pedidos por minuto <span class="legend"><span><span class="key"></span>respondidos</span><span><span class="key wrong"></span>com erro</span></span></figcaption>
+        <svg id="chart-requests" role="img"></svg>
+      </figure>
+      <figure class="chart">
+        <figcaption><span id="times-title">Tempo de resposta</span> <span class="legend"><span><span class="key line"></span>mediana</span><span><span class="key line deep"></span>95%</span></span></figcaption>
+        <svg id="chart-times" role="img"></svg>
+      </figure>
+      <figure class="chart">
+        <figcaption id="sent-title">Enviado por minuto</figcaption>
+        <svg id="chart-sent" role="img"></svg>
+      </figure>
+      <div class="tip" id="tip" hidden></div>
+    </div>
+    <p class="note">Cada pedido conta no minuto em que foi respondido, e o último minuto ainda está em curso. Para ler um minuto, passe o ponteiro pelos gráficos, ou ponha o foco neles e use as setas do teclado. Só a última hora é guardada, na memória.</p>
+    <details class="same">
+      <summary>Os mesmos números em tabela</summary>
+      <div class="wide">
+        <table class="minutes">
+          <thead>
+            <tr>
+              <th scope="col">Minuto</th>
+              <th scope="col">Pedidos</th>
+              <th scope="col">Com erro</th>
+              <th scope="col">Mediana (ms)</th>
+              <th scope="col">95% (ms)</th>
+              <th scope="col">Mais lento (ms)</th>
+              <th scope="col">Enviado</th>
+              <th scope="col">Recebido</th>
+            </tr>
+          </thead>
+          <tbody id="minutes"></tbody>
+        </table>
+      </div>
+    </details>
+    <h3>Pedido</h3>
+    <p class="sent code">GET <a href="/v1/metrics/minutes">/v1/metrics/minutes</a></p>
+    <h3>Retorno json</h3>
+    <pre id="raw-minutes"></pre>
+  </section>
+
+  <section>
+    <h2>Espaço em disco</h2>
+    <p class="lead" id="disk-lead">Os arquivos da pasta de dados do servidor e o tamanho de cada um.</p>
+    <p class="lead" id="disk-free" hidden></p>
+    <table class="files">
+      <thead>
+        <tr>
+          <th scope="col">Arquivo</th>
+          <th scope="col">O que é</th>
+          <th scope="col">Tamanho</th>
+          <th scope="col">Parte do total</th>
+        </tr>
+      </thead>
+      <tbody id="files"></tbody>
+      <tfoot>
+        <tr><th scope="row">Total</th><td class="kind" id="disk-count"></td><td id="disk-total"></td><td class="part"></td></tr>
+      </tfoot>
+    </table>
+    <p class="note">As bases são o que foi feito do extrato do OpenStreetMap: os nós, as vias e as relações. O índice é onde as buscas procuram. O mapa são os tiles desenhados na tela, e o extrato é o arquivo de onde tudo veio. O que mais houver na pasta entra somado, sem nome. Os tamanhos são lidos do disco a cada pedido, e a página pede de novo a cada meio minuto. O espaço livre é o do disco onde a pasta está.</p>
+    <h3>Pedido</h3>
+    <p class="sent code">GET <a href="/v1/metrics/storage">/v1/metrics/storage</a></p>
+    <h3>Retorno json</h3>
+    <pre id="raw-storage"></pre>
+    <h3>Pedido</h3>
+    <p class="sent code">GET <a href="/v1/metrics/volume">/v1/metrics/volume</a></p>
+    <h3>Retorno json</h3>
+    <pre id="raw-volume"></pre>
+  </section>
+
+  <section>
+    <h2>O programa</h2>
+    <p class="lead">O que o servidor ocupa da máquina neste momento.</p>
+    <table class="facts">
+      <tbody>
+        <tr><th scope="row">No ar desde</th><td id="program-since">…</td></tr>
+        <tr><th scope="row">Memória do programa</th><td id="program-system">…</td></tr>
+        <tr><th scope="row">Dessa memória, em objetos</th><td id="program-heap">…</td></tr>
+        <tr><th scope="row">Goroutines</th><td id="program-goroutines">…</td></tr>
+        <tr><th scope="row">Processadores</th><td id="program-processors">…</td></tr>
+      </tbody>
+    </table>
+    <p class="note">A memória do programa é tudo o que ele recebeu do sistema e ainda não devolveu. Os arquivos de dados não entram nessa conta: o servidor os lê mapeados na memória, e as páginas deles ficam no cache do sistema, que as retoma quando precisa do espaço.</p>
+    <h3>Pedido</h3>
+    <p class="sent code">GET <a href="/v1/metrics/process">/v1/metrics/process</a></p>
+    <h3>Retorno json</h3>
+    <pre id="raw-process"></pre>
+  </section>
+
+  <section>
+    <h2>Limite de uso</h2>
+    <p class="lead" id="limits-lead">Quanto cada visitante pode perguntar, e quantos pedidos foram barrados por passar disso.</p>
+    <table class="facts" id="limits">
+      <tbody>
+        <tr><th scope="row">Perguntas ao mapa</th><td id="limit-map">…</td></tr>
+        <tr><th scope="row">Perguntas sobre o servidor</th><td id="limit-server">…</td></tr>
+        <tr><th scope="row">Contando desde</th><td id="limit-since">…</td></tr>
+      </tbody>
+    </table>
+    <p class="note">Cada visitante tem uma conta de pedidos: pode gastar tudo de uma vez, e ela é devolvida aos poucos, minuto a minuto. Quem usa as páginas não chega ao fim da conta. Um programa pedindo sem parar chega em instantes, e daí em diante só é atendido no ritmo da devolução. O pedido barrado recebe 429, com o tempo de espera em <span class="code">Retry-After</span>; não chega ao endpoint e não entra nas contas acima. As perguntas sobre o servidor, que esta página faz sozinha, têm conta separada.</p>
+    <p class="note">O visitante é o endereço de onde o pedido vem; no IPv6, a rede /64. O endereço fica só na memória, enquanto a conta não está cheia de novo: não é gravado nem mostrado. As páginas e o mapa não entram no limite.</p>
+    <h3>Pedido</h3>
+    <p class="sent code">GET <a href="/v1/metrics/limits">/v1/metrics/limits</a></p>
+    <h3>Retorno json</h3>
+    <pre id="raw-limits"></pre>
+  </section>
+</main>
+
+<footer>
+  <p>O servidor é escrito em Go, só com a biblioteca padrão, e não usa banco de dados.</p>
+</footer>
+
+<script>
+'use strict';
+
+// The numbers of this page are what six endpoints answer. What each
+// endpoint answered and what the program holds are asked again every two
+// seconds while the page is in sight; the minutes of the last hour and the
+// limit of use every five; the room the data takes on the disk and the room
+// that is left, which hardly change, every half minute.
+const address = '/v1/metrics/requests';
+const minutesAddress = '/v1/metrics/minutes';
+const minutesEvery = 5000;
+const processAddress = '/v1/metrics/process';
+const every = 2000; // milliseconds
+const storageAddress = '/v1/metrics/storage';
+const volumeAddress = '/v1/metrics/volume';
+const storageEvery = 30000;
+const limitsAddress = '/v1/metrics/limits';
+const own = new Set([address, minutesAddress, processAddress, storageAddress, volumeAddress, limitsAddress].map((one) => 'GET ' + one));
+
+const put = (id, text) => { const element = document.getElementById(id); if (element.textContent !== text) element.textContent = text; };
+const number = (value) => value.toLocaleString('pt-BR');
+
+// millis writes a time that came in microseconds as milliseconds, always
+// with three decimals: the figures of a column line up at the comma.
+const millis = (microseconds) => (microseconds / 1000).toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+// bytes writes a size with the unit that suits it, in steps of a thousand.
+function bytes(value) {
+  const units = ['B', 'kB', 'MB', 'GB', 'TB'];
+  let unit = 0;
+  while (value >= 1000 && unit < units.length - 1) { value /= 1000; unit++; }
+  return value.toLocaleString('pt-BR', { maximumFractionDigits: unit && value < 100 ? 1 : 0 }) + ' ' + units[unit];
+}
+
+// span writes how long ago an instant was, with the two units that matter.
+function span(since, now) {
+  const seconds = Math.max(0, Math.round((now - since) / 1000));
+  const parts = [[86400, 'd'], [3600, 'h'], [60, 'min'], [1, 's']];
+  const first = parts.findIndex(([size]) => seconds >= size);
+  if (first < 0) return '0 s';
+  const one = Math.floor(seconds / parts[first][0]);
+  const rest = first + 1 < parts.length ? Math.floor((seconds % parts[first][0]) / parts[first + 1][0]) : 0;
+  return one + ' ' + parts[first][1] + (rest ? ' ' + rest + ' ' + parts[first + 1][1] : '');
+}
+
+// pretty writes a JSON value over several lines, set in by level.
+function pretty(value, margin) {
+  const inner = margin + '  ';
+  if (Array.isArray(value)) {
+    return value.length ? '[\n' + value.map((one) => inner + pretty(one, inner)).join(',\n') + '\n' + margin + ']' : '[]';
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    // An endpoint, or a file with its size, is short enough for one line.
+    if (keys.length <= 3 && keys.every((key) => typeof value[key] !== 'object')) return JSON.stringify(value).replace(/":/g, '": ').replace(/,"/g, ', "');
+    return keys.length ? '{\n' + keys.map((key) => inner + JSON.stringify(key) + ': ' + pretty(value[key], inner)).join(',\n') + '\n' + margin + '}' : '{}';
+  }
+  return JSON.stringify(value);
+}
+
+// The names of the columns of figures, shown over each figure where the
+// table is laid out as blocks.
+const columns = ['Pedidos', 'Recusados (4xx)', 'Falhas (5xx)', 'Mediana (ms)', '95% (ms)', 'Mais lento (ms)', 'Enviado', 'Recebido'];
+
+// row returns the row of the table for an endpoint, made the first time it
+// is asked for; after that only its figures change.
+const made = new Map();
+function row(item) {
+  const name = item.endpoint.method + ' ' + item.endpoint.path;
+  let cells = made.get(name);
+  if (cells) return cells;
+  const line = document.createElement('tr');
+  line.setAttribute('role', 'row');
+  const head = document.createElement('th');
+  head.scope = 'row';
+  head.setAttribute('role', 'rowheader');
+  if (item.endpoint.method) {
+    const method = document.createElement('span');
+    method.className = 'method';
+    method.textContent = item.endpoint.method;
+    const path = document.createElement('span');
+    path.className = 'code';
+    path.textContent = item.endpoint.path;
+    head.append(method, ' ', path); // the space is for whoever copies the row, or hears it read
+    if (own.has(name)) {
+      const about = document.createElement('span');
+      about.className = 'about';
+      about.textContent = ' (esta página)';
+      head.append(about);
+    }
+  } else {
+    // What is under /v1 and is no endpoint: answered "not_found".
+    const about = document.createElement('span');
+    about.className = 'about';
+    about.textContent = 'Endereços que não existem em ';
+    const path = document.createElement('span');
+    path.className = 'code';
+    path.textContent = item.endpoint.path;
+    about.append(path);
+    head.append(about);
+  }
+  line.append(head);
+  cells = { line, values: [] };
+  for (const column of columns) {
+    const cell = document.createElement('td');
+    cell.setAttribute('role', 'cell');
+    cell.dataset.label = column;
+    line.append(cell);
+    cells.values.push(cell);
+  }
+  document.getElementById('rows').append(line);
+  made.set(name, cells);
+  return cells;
+}
+
+// show writes an answer of the endpoint on the page, with the time the
+// server says it took, in milliseconds, when it says.
+function show(reply, took) {
+  const sum = { requests: 0, client: 0, server: 0, sent: 0, received: 0 };
+  for (const item of reply.data) {
+    const cells = row(item);
+    const idle = item.requests === 0;
+    const texts = [
+      number(item.requests), number(item.clientErrors), number(item.serverErrors),
+      idle ? '–' : millis(item.medianMicroseconds), idle ? '–' : millis(item.p95Microseconds), idle ? '–' : millis(item.maxMicroseconds),
+      bytes(item.bytesSent), bytes(item.bytesReceived),
+    ];
+    texts.forEach((value, i) => { if (cells.values[i].textContent !== value) cells.values[i].textContent = value; });
+    cells.line.classList.toggle('idle', idle);
+    cells.values[2].classList.toggle('wrong', item.serverErrors > 0);
+    sum.requests += item.requests; sum.client += item.clientErrors; sum.server += item.serverErrors;
+    sum.sent += item.bytesSent; sum.received += item.bytesReceived;
+  }
+  put('foot-requests', number(sum.requests));
+  put('foot-client', number(sum.client));
+  put('foot-server', number(sum.server));
+  put('foot-sent', bytes(sum.sent));
+  put('foot-received', bytes(sum.received));
+
+  const now = new Date();
+  put('total-requests', number(sum.requests));
+  put('total-errors', number(sum.client + sum.server));
+  put('total-sent', bytes(sum.sent));
+  put('total-received', bytes(sum.received));
+  put('total-since', reply.data.length ? span(new Date(reply.data[0].since), now) : '–');
+  put('raw', pretty(reply, ''));
+  put('reading', 'Lido às ' + now.toLocaleTimeString('pt-BR') + (took === null ? '' : '; o servidor levou ' + took.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) + ' ms') + '.');
+  document.getElementById('totals').classList.remove('bad');
+  document.getElementById('reading').classList.remove('failure');
+}
+
+// The files of the data folder. What a file is comes as one of a set of
+// words, shown here in the language of the page.
+const kindNames = { store: 'base', index: 'índice', map: 'mapa', extract: 'extrato do OpenStreetMap', other: 'outros' };
+const kindPlurals = { store: 'bases', index: 'índice', map: 'mapa', extract: 'extrato', other: 'outros arquivos' };
+
+// showStorage writes an answer of the storage endpoint on the page. The
+// rows are few and change seldom: they are made again each time.
+function showStorage(reply) {
+  const total = reply.data.reduce((sum, item) => sum + item.bytes, 0);
+  const byKind = new Map();
+  const lines = reply.data.map((item) => {
+    byKind.set(item.kind, (byKind.get(item.kind) || 0) + item.bytes);
+    const line = document.createElement('tr');
+    const head = document.createElement('th');
+    head.scope = 'row';
+    const name = document.createElement('span');
+    if (item.file) { name.className = 'code'; name.textContent = item.file; } else { name.className = 'soft'; name.textContent = 'outros arquivos'; }
+    const under = document.createElement('span'); // what it is, said under the name where the table has no room for a column
+    under.className = 'kind';
+    under.textContent = kindNames[item.kind] || item.kind;
+    head.append(name, under);
+    const kind = document.createElement('td');
+    kind.className = 'kind';
+    kind.textContent = kindNames[item.kind] || item.kind;
+    const size = document.createElement('td');
+    size.textContent = bytes(item.bytes);
+    const part = document.createElement('td');
+    part.className = 'part';
+    const share = total ? item.bytes / total : 0;
+    const both = document.createElement('div');
+    both.className = 'share';
+    const figure = document.createElement('span');
+    figure.className = 'figure-of';
+    figure.textContent = (share * 100).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%';
+    const bar = document.createElement('span');
+    bar.className = 'bar';
+    bar.setAttribute('aria-hidden', 'true'); // the figure beside it says the same
+    const fill = document.createElement('span');
+    fill.style.width = (share * 100).toFixed(2) + '%';
+    if (item.bytes) bar.append(fill);
+    both.append(figure, bar);
+    part.append(both);
+    line.append(head, kind, size, part);
+    return line;
+  });
+  document.getElementById('files').replaceChildren(...lines);
+  const named = reply.data.filter((item) => item.file).length;
+  put('disk-count', named + (named === 1 ? ' arquivo' : ' arquivos') + (named < reply.data.length ? ' e outros' : ''));
+  put('disk-total', bytes(total));
+  put('total-disk', bytes(total));
+  const parts = [...byKind].map(([kind, size]) => (kindPlurals[kind] || kind) + ' ' + bytes(size));
+  put('disk-lead', reply.data.length ? 'A pasta de dados do servidor ocupa ' + bytes(total) + ': ' + parts.join(', ') + '.' : 'A pasta de dados do servidor está vazia.');
+  put('raw-storage', pretty(reply, ''));
+}
+
+// ask asks an endpoint once and returns what came with the time the server
+// says it took, in milliseconds, when it says.
+async function ask(endpoint) {
+  const response = await fetch(endpoint, { cache: 'no-store' });
+  if (!response.ok) throw new Error(String(response.status));
+  const took = /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
+  return [await response.json(), took ? Number(took[1]) : null];
+}
+
+// read asks what the endpoints answered and shows it, or says that nothing
+// came.
+let reading = false;
+async function read() {
+  if (reading) return;
+  reading = true;
+  try {
+    show(...await ask(address));
+  } catch (error) {
+    put('reading', 'O servidor não respondeu. O que está na página é da última leitura.');
+    document.getElementById('totals').classList.add('bad');
+    document.getElementById('reading').classList.add('failure');
+  } finally {
+    reading = false;
+    document.getElementById('pause').hidden = false;
+  }
+}
+
+// showVolume writes the size of the disk the data is on and the room that
+// is left on it. A system that cannot be asked answers with no item.
+function showVolume(reply) {
+  const volume = reply.data[0];
+  put('total-free', volume ? bytes(volume.bytesFree) : '–');
+  put('disk-free', volume ? 'O disco onde ela está tem ' + bytes(volume.bytesFree) + ' livres, de ' + bytes(volume.bytes) + '.' : 'Este sistema não diz quanto espaço resta no disco.');
+  document.getElementById('disk-free').hidden = false;
+  put('raw-volume', pretty(reply, ''));
+}
+
+// showProcess writes what the program holds of the machine.
+function showProcess(reply) {
+  const program = reply.data[0];
+  const since = new Date(program.since);
+  put('program-since', since.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' }) + ' (há ' + span(since, new Date()) + ')');
+  put('program-system', bytes(program.systemBytes));
+  put('program-heap', bytes(program.heapBytes));
+  put('program-goroutines', number(program.goroutines));
+  put('program-processors', number(program.processors));
+  put('total-memory', bytes(program.systemBytes));
+  put('raw-process', pretty(reply, ''));
+}
+
+// readStorage asks how much room the data takes, and how much is left, and
+// shows both. When nothing comes, what is on the page stays, and the
+// reading above says so.
+async function readStorage() {
+  try {
+    showStorage((await ask(storageAddress))[0]);
+    showVolume((await ask(volumeAddress))[0]);
+  } catch (error) { /* said by read, which asks far more often */ }
+}
+
+// showLimits shows how much a visitor may ask and how many requests were
+// turned away: one row for each limit, or the sentence that there is none.
+function showLimits(reply) {
+  const limits = document.getElementById('limits');
+  limits.hidden = !reply.data.length;
+  put('raw-limits', pretty(reply, ''));
+  if (!reply.data.length) return put('limits-lead', 'Este servidor foi iniciado sem limite de uso: cada visitante pode perguntar o quanto a máquina responder.');
+  put('limits-lead', 'Quanto cada visitante pode perguntar, e quantos pedidos foram barrados por passar disso.');
+  for (const item of reply.data) {
+    if (item.limit.questions !== 'map' && item.limit.questions !== 'server') continue; // a kind this page does not know yet
+    put('limit-' + item.limit.questions, number(item.limit.atOnce) + ' de uma vez, e mais ' + number(item.limit.perMinute) + ' por minuto · ' +
+      (item.refused === 1 ? '1 barrada' : number(item.refused) + ' barradas'));
+  }
+  const since = new Date(reply.data[0].since);
+  put('limit-since', since.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'medium' }) + ' (há ' + span(since, new Date()) + ')');
+}
+
+// readLimits asks for the limit of use and shows it; what was said of
+// readStorage holds here too.
+async function readLimits() {
+  try {
+    showLimits((await ask(limitsAddress))[0]);
+  } catch (error) { /* said by read */ }
+}
+
+// readProcess asks what the program holds and shows it; what was said of
+// readStorage holds here too.
+async function readProcess() {
+  try {
+    showProcess((await ask(processAddress))[0]);
+  } catch (error) { /* said by read */ }
+}
+
+// --- the last hour ----------------------------------------------------------
+
+const hour = document.getElementById('hour');
+const tip = document.getElementById('tip');
+const drawings = { requests: document.getElementById('chart-requests'), times: document.getElementById('chart-times'), sent: document.getElementById('chart-sent') };
+const shapes = drawings.requests.namespaceURI; // the kind of element a drawing is made of
+
+// shape makes an element of a drawing.
+function shape(name, attributes, text) {
+  const one = document.createElementNS(shapes, name);
+  for (const key in attributes) one.setAttribute(key, attributes[key]);
+  if (text !== undefined) one.textContent = text;
+  return one;
+}
+
+// The charts always span sixty minutes, ending at the minute going on. A
+// server that is up for less has no item for the minutes before it started.
+const spanned = 60;
+function slotsOf(reply) {
+  const items = reply.data;
+  const end = items.length ? Date.parse(items[items.length - 1].minute) : Math.floor(Date.now() / 60000) * 60000;
+  const byMinute = new Map(items.map((item) => [Date.parse(item.minute), item]));
+  return Array.from({ length: spanned }, (_, i) => {
+    const at = end - (spanned - 1 - i) * 60000;
+    return { at, item: byMinute.get(at) || null };
+  });
+}
+
+// rules returns the values a scale is ruled at, from zero to a round value
+// at or above the largest: three steps at most, of 1, 2 or 5 times a power
+// of ten. With it comes how many decimals those values need.
+function rules(largest) {
+  if (!(largest > 0)) return [[0, 1], 0];
+  const power = 10 ** Math.floor(Math.log10(largest));
+  const step = [1, 2, 5, 10].map((times) => times * power).find((one) => largest / one <= 3.0000001);
+  const count = Math.max(1, Math.ceil(largest / step - 1e-9));
+  const decimals = Math.max(0, -Math.floor(Math.log10(step) + 1e-9));
+  return [Array.from({ length: count + 1 }, (_, k) => k * step), decimals];
+}
+
+// The unit a scale is written in follows its largest value; a scale with
+// nothing on it is written in the unit that is usual here.
+const timeUnit = (microseconds) => microseconds >= 1e6 ? [1e6, 's'] : microseconds >= 1000 || !microseconds ? [1000, 'ms'] : [1, 'µs'];
+const sizeUnit = (size) => size >= 1e6 ? [1e6, 'MB'] : size >= 1000 || !size ? [1000, 'kB'] : [1, 'B'];
+const clock = (at) => new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const errorsOf = (item) => item.clientErrors + item.serverErrors;
+
+// column returns the outline of a bar that stands on its lower edge and is
+// rounded at the upper one, where its value is.
+function column(x, y, width, height) {
+  const round = Math.min(4, width / 2, height);
+  return 'M' + x + ',' + (y + height) + 'V' + (y + round) + 'Q' + x + ',' + y + ' ' + (x + round) + ',' + y +
+    'H' + (x + width - round) + 'Q' + (x + width) + ',' + y + ' ' + (x + width) + ',' + (y + round) + 'V' + (y + height) + 'Z';
+}
+
+let latest = null; // the last answer about the minutes: drawn again when the window changes width
+let slots = [];
+let pointed = -1;  // the minute the pointer or the keys are on; none: -1
+let over = drawings.requests; // the chart the pointer was last on: the minute is told beside it
+let place = null;  // where things are in the drawings, set by drawHour
+
+// drawHour draws the three charts from the last answer.
+function drawHour() {
+  if (!latest) return;
+  slots = slotsOf(latest);
+  const width = Math.max(240, Math.floor(hour.clientWidth));
+  const left = 46, right = 6, top = 8, tall = 104, under = 22;
+  const wide = width - left - right;
+  const step = wide / spanned;
+  const middle = (i) => left + (i + 0.5) * step;
+  const thick = Math.max(1, Math.min(24, step - 2)); // two pixels of the page between a bar and the next
+  const started = slots.findIndex((slot) => slot.item);
+  const labelled = wide < 420 ? 30 : 15; // minutes between two times written under the charts
+  place = { left, top, tall, step, middle, width };
+
+  // frame clears a drawing and gives it its rules, its floor, the times
+  // under it and the shade over the minutes before the server started. It
+  // returns where a value stands.
+  const frame = (drawing, [values, decimals], shadeLabel) => {
+    drawing.setAttribute('viewBox', '0 0 ' + width + ' ' + (top + tall + under));
+    drawing.setAttribute('height', String(top + tall + under));
+    drawing.replaceChildren();
+    const largest = values[values.length - 1];
+    const stand = (value) => top + tall - (value / largest) * tall;
+    if (started > 0) {
+      drawing.append(shape('rect', { class: 'before', x: left, y: top, width: started * step, height: tall }));
+      if (shadeLabel && started * step > 190) drawing.append(shape('text', { x: left + 8, y: top + 14 }, 'antes de o servidor subir'));
+    }
+    for (const value of values) {
+      const y = Math.round(stand(value)) + 0.5;
+      drawing.append(shape('line', { class: value ? 'rule' : 'floor', x1: left, x2: width - right, y1: y, y2: y }));
+      drawing.append(shape('text', { x: left - 8, y: y + 4, 'text-anchor': 'end' }, value.toLocaleString('pt-BR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })));
+    }
+    slots.forEach((slot, i) => {
+      if (new Date(slot.at).getMinutes() % labelled) return;
+      const x = middle(i);
+      const anchor = x < left + 18 ? 'start' : x > width - right - 18 ? 'end' : 'middle';
+      drawing.append(shape('text', { x: anchor === 'middle' ? x : anchor === 'start' ? left : width - right, y: top + tall + 16, 'text-anchor': anchor }, clock(slot.at)));
+    });
+    return stand;
+  };
+  // bars draws one bar for each minute that has a value, the one of the
+  // minute going on paler; a second value is its lower part, in red.
+  const bars = (drawing, stand, valueOf, lowerOf) => {
+    slots.forEach((slot, i) => {
+      const value = slot.item ? valueOf(slot.item) : 0;
+      if (!value) return;
+      const going = i === spanned - 1 ? ' going' : '';
+      const x = middle(i) - thick / 2;
+      const floor = top + tall;
+      const height = Math.max(2, floor - stand(value)); // a minute with one request among busy ones is still seen
+      const lower = lowerOf ? Math.min(height, lowerOf(slot.item) ? Math.max(2, floor - stand(lowerOf(slot.item))) : 0) : 0;
+      if (lower >= height) {
+        drawing.append(shape('path', { class: 'mark wrong' + going, d: column(x, floor - height, thick, height) }));
+        return;
+      }
+      // Two pixels of the page between the two parts, when there is room.
+      const gap = lower && height - lower > 4 ? 2 : 0;
+      if (lower) drawing.append(shape('rect', { class: 'mark wrong' + going, x, y: floor - lower, width: thick, height: lower }));
+      drawing.append(shape('path', { class: 'mark' + going, d: column(x, floor - height, thick, height - lower - gap) }));
+    });
+  };
+  // trace draws a line through the minutes that have requests, broken where
+  // one has none, and a dot where a minute stands alone.
+  const trace = (drawing, stand, valueOf, deep) => {
+    let run = [];
+    const end = () => {
+      if (run.length === 1) drawing.append(shape('circle', { class: 'dot' + deep, cx: run[0][0], cy: run[0][1], r: 4 }));
+      if (run.length > 1) drawing.append(shape('path', { class: 'trace' + deep, d: 'M' + run.map((point) => point.join(',')).join('L') }));
+      run = [];
+    };
+    slots.forEach((slot, i) => {
+      if (slot.item && slot.item.requests) run.push([middle(i).toFixed(1), stand(valueOf(slot.item)).toFixed(1)]); else end();
+    });
+    end();
+  };
+
+  const asked = slots.filter((slot) => slot.item).map((slot) => slot.item);
+  const total = asked.reduce((sum, item) => sum + item.requests, 0);
+  const wrong = asked.reduce((sum, item) => sum + errorsOf(item), 0);
+
+  const busiest = Math.max(0, ...asked.map((item) => item.requests));
+  bars(drawings.requests, frame(drawings.requests, rules(busiest), true), (item) => item.requests, errorsOf);
+  if (!total) drawings.requests.append(shape('text', { x: left + wide / 2, y: top + tall / 2 + 4, 'text-anchor': 'middle' }, 'Nenhuma consulta na última hora.'));
+  drawings.requests.setAttribute('aria-label', total ? 'Pedidos por minuto na última hora: ' + number(total) + ' ao todo, ' + number(wrong) + ' com erro; o minuto mais cheio teve ' + number(busiest) + '.' : 'Pedidos por minuto na última hora: nenhum.');
+
+  const slowest = Math.max(0, ...asked.map((item) => item.p95Microseconds));
+  const [timeScale, timeName] = timeUnit(slowest);
+  const standTime = frame(drawings.times, rules(slowest / timeScale));
+  trace(drawings.times, standTime, (item) => item.medianMicroseconds / timeScale, '');
+  trace(drawings.times, standTime, (item) => item.p95Microseconds / timeScale, ' deep');
+  place.standTime = standTime;
+  place.timeScale = timeScale;
+  put('times-title', 'Tempo de resposta, em ' + timeName);
+  drawings.times.setAttribute('aria-label', total ? 'Tempo de resposta por minuto na última hora, mediana e 95%: o maior 95% foi de ' + millis(slowest) + ' ms.' : 'Tempo de resposta por minuto na última hora: nenhum pedido.');
+
+  const heaviest = Math.max(0, ...asked.map((item) => item.bytesSent));
+  const [sizeScale, sizeName] = sizeUnit(heaviest);
+  bars(drawings.sent, frame(drawings.sent, rules(heaviest / sizeScale)), (item) => item.bytesSent / sizeScale);
+  put('sent-title', 'Enviado por minuto, em ' + sizeName);
+  drawings.sent.setAttribute('aria-label', 'Bytes enviados por minuto na última hora: ' + bytes(asked.reduce((sum, item) => sum + item.bytesSent, 0)) + ' ao todo.');
+
+  point(pointed);
+}
+
+// said makes one line of what is told of a minute: the value first, then
+// what it is, with the mark it has in the charts before it.
+function said(mark, value, what) {
+  const line = document.createElement('p');
+  const slot = document.createElement('span');
+  slot.className = 'slot';
+  const key = document.createElement('span');
+  key.className = 'key ' + mark;
+  slot.append(key);
+  const strong = document.createElement('strong');
+  strong.textContent = value;
+  line.append(slot, strong, ' ' + what);
+  return line;
+}
+
+// point puts the mark of a minute on the three charts and tells that minute
+// beside it; with -1, takes both away.
+function point(i) {
+  pointed = i;
+  for (const drawing of Object.values(drawings)) for (const old of drawing.querySelectorAll('.pointed')) old.remove();
+  if (i < 0 || !place || !slots[i]) { tip.hidden = true; return; }
+  const { item, at } = slots[i];
+  const x = Math.round(place.middle(i)) + 0.5;
+  for (const drawing of Object.values(drawings)) {
+    drawing.prepend(shape('line', { class: 'cross pointed', x1: x, x2: x, y1: place.top, y2: place.top + place.tall }));
+  }
+  if (item && item.requests) {
+    // The two lines get a dot where the minute is.
+    for (const [value, deep] of [[item.medianMicroseconds, ''], [item.p95Microseconds, ' deep']]) {
+      drawings.times.append(shape('circle', { class: 'dot pointed' + deep, cx: place.middle(i), cy: place.standTime(value / place.timeScale), r: 4 }));
+    }
+  }
+  const when = document.createElement('p');
+  when.className = 'when';
+  when.textContent = clock(at) + (i === spanned - 1 ? ', minuto em curso' : '');
+  const lines = [when];
+  if (!item) {
+    lines.push(said('none', 'Sem contagem:', 'o servidor ainda não tinha subido.'));
+  } else {
+    lines.push(said('', number(item.requests), item.requests === 1 ? 'pedido' : 'pedidos'));
+    lines.push(said('wrong', number(errorsOf(item)), 'com erro'));
+    if (item.requests) {
+      lines.push(said('line', millis(item.medianMicroseconds) + ' ms', 'mediana'));
+      lines.push(said('line deep', millis(item.p95Microseconds) + ' ms', '95%'));
+      lines.push(said('none', millis(item.maxMicroseconds) + ' ms', 'o mais lento'));
+    }
+    lines.push(said('none', bytes(item.bytesSent), 'enviados'));
+    lines.push(said('none', bytes(item.bytesReceived), 'recebidos'));
+  }
+  tip.replaceChildren(...lines);
+  tip.hidden = false;
+  // Beside the mark, on the side that has room; on a window too narrow for
+  // either, under the chart, so that the mark is not covered.
+  const room = place.width - tip.offsetWidth;
+  const chartTop = over.getBoundingClientRect().top - hour.getBoundingClientRect().top;
+  if (x + 14 <= room || x - 14 - tip.offsetWidth >= 0) {
+    tip.style.left = (x + 14 <= room ? x + 14 : x - 14 - tip.offsetWidth) + 'px';
+    tip.style.top = (chartTop + place.top) + 'px';
+  } else {
+    tip.style.left = Math.max(0, Math.min(room, x - tip.offsetWidth / 2)) + 'px';
+    tip.style.top = (chartTop + place.top + place.tall + 26) + 'px';
+  }
+}
+
+// showMinutes writes an answer about the minutes: the charts, and the same
+// numbers as a table.
+function showMinutes(reply) {
+  latest = reply;
+  drawHour();
+  const lines = reply.data.map((item, i) => {
+    const line = document.createElement('tr');
+    line.className = item.requests ? '' : 'idle';
+    const head = document.createElement('th');
+    head.scope = 'row';
+    head.textContent = clock(Date.parse(item.minute)) + (i === reply.data.length - 1 ? ' (em curso)' : '');
+    line.append(head);
+    const idle = item.requests === 0;
+    for (const text of [number(item.requests), number(errorsOf(item)), idle ? '–' : millis(item.medianMicroseconds), idle ? '–' : millis(item.p95Microseconds),
+      idle ? '–' : millis(item.maxMicroseconds), bytes(item.bytesSent), bytes(item.bytesReceived)]) {
+      const cell = document.createElement('td');
+      cell.textContent = text;
+      line.append(cell);
+    }
+    return line;
+  });
+  document.getElementById('minutes').replaceChildren(...lines);
+  put('raw-minutes', pretty(reply, ''));
+}
+
+// The pointer tells the minute it is over; the keys, with the charts in
+// focus, go from one minute to the next.
+const minuteAt = (event) => {
+  if (!place) return -1;
+  const x = event.clientX - hour.getBoundingClientRect().left;
+  return Math.max(0, Math.min(spanned - 1, Math.floor((x - place.left) / place.step)));
+};
+for (const drawing of Object.values(drawings)) {
+  const here = (event) => { over = drawing; point(minuteAt(event)); };
+  drawing.addEventListener('pointermove', here);
+  drawing.addEventListener('pointerdown', here);
+  // A mouse that leaves takes the mark with it. A finger that lifts does
+  // not: what it touched stays told until something else is touched.
+  drawing.addEventListener('pointerleave', (event) => { if (event.pointerType === 'mouse' && document.activeElement !== hour) point(-1); });
+}
+document.addEventListener('pointerdown', (event) => { if (!hour.contains(event.target)) point(-1); });
+hour.addEventListener('keydown', (event) => {
+  const to = { ArrowLeft: Math.max(0, (pointed < 0 ? spanned : pointed) - 1), ArrowRight: Math.min(spanned - 1, pointed + 1), Home: 0, End: spanned - 1, Escape: -1 }[event.key];
+  if (to === undefined) return;
+  event.preventDefault();
+  point(to);
+});
+hour.addEventListener('focus', () => { if (pointed < 0 && hour.matches(':focus-visible')) point(spanned - 1); });
+hour.addEventListener('blur', () => point(-1));
+new ResizeObserver(drawHour).observe(hour);
+
+// readMinutes asks for the minutes of the last hour and shows them; what
+// was said of readStorage holds here too.
+async function readMinutes() {
+  try {
+    showMinutes((await ask(minutesAddress))[0]);
+  } catch (error) { /* said by read */ }
+}
+
+// The page asks while it is in sight and not paused, and at once when it
+// comes back into sight.
+let paused = false;
+const awake = () => !paused && !document.hidden;
+setInterval(() => { if (awake()) { read(); readProcess(); } }, every);
+setInterval(() => { if (awake()) { readMinutes(); readLimits(); } }, minutesEvery);
+setInterval(() => { if (awake()) readStorage(); }, storageEvery);
+document.addEventListener('visibilitychange', () => { if (awake()) { read(); readProcess(); readMinutes(); readStorage(); readLimits(); } });
+document.getElementById('pause').addEventListener('click', (event) => {
+  paused = !paused;
+  event.currentTarget.textContent = paused ? 'continuar' : 'pausar';
+  if (!paused) { read(); readProcess(); readMinutes(); readStorage(); readLimits(); }
+});
+read();
+readProcess();
+readMinutes();
+readStorage();
+readLimits();
+</script>
+</body>
+</html>

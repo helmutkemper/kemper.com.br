@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Instalação, por Helmut Kemper</title>
+<meta name="description" content="O site sendo montado nesta máquina: os dados do mapa baixados, gravados e indexados, passo a passo, enquanto acontece.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2310313b'/%3E%3Cpath d='M10 7v18M10 17l11-10M14 14l8 11' stroke='%23f6f8f7' stroke-width='3.4' fill='none'/%3E%3C/svg%3E">
+<style>
+  /* This page is served by the program that sets the site up, before there
+     is a site: it carries all it needs. The colours and the measures are
+     those of the stylesheet of the site (cmd/geoserver/assets/site.css),
+     copied here; the typeface of the site is a file of the server, so the
+     words are set in the face of the system. */
+  :root {
+    --paper: #f6f8f7;
+    --sheet: #ffffff;
+    --ink: #10313b;
+    --soft: #4f6a74;
+    --tide: #0b7a85;
+    --beacon: #c98a00;
+    --mist: #d9e2e0;
+    --bad: #a3261d;
+    --text: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --code: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --measure: 62ch;
+    --column: 70rem;
+    --gutter: clamp(1.25rem, 5vw, 4rem);
+    --side: max(var(--gutter), calc((100% - var(--column)) / 2 + var(--gutter)));
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+  body { margin: 0; font: 400 1.0625rem/1.6 var(--text); }
+  a { color: var(--tide); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+  a:hover { color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--tide); outline-offset: 3px; border-radius: 2px; }
+  code, .code { font-family: var(--code); font-size: 0.875em; }
+  .figure { font-variant-numeric: tabular-nums lining-nums; font-weight: 600; white-space: nowrap; }
+  .soft { color: var(--soft); }
+  .small { font-size: 0.875rem; }
+
+  .masthead { padding: 1.1rem var(--side); border-bottom: 1px solid var(--mist); }
+  .masthead .name { font-weight: 700; letter-spacing: -0.005em; }
+  .page { padding: 0 var(--side); }
+
+  .top { padding: clamp(2.2rem, 6vw, 4rem) 0 0; }
+  .top h1 { margin: 0; font-size: clamp(1.9rem, 4.6vw, 3rem); line-height: 1.05; font-weight: 760; letter-spacing: -0.02em; }
+  .lead { color: var(--soft); max-width: var(--measure); margin: 0.7rem 0 0; }
+
+  /* Where the setup is, in a sentence. The beacon marks it as read from the
+     program a moment ago, as it marks what is measured on the pages of the
+     site. */
+  .now { margin: clamp(1.6rem, 4vw, 2.2rem) 0 0; max-width: var(--measure); padding-left: 1.1rem; border-left: 3px solid var(--beacon); font-size: 1.125rem; }
+  .now p { margin: 0 0 0.35rem; }
+  .now p:last-child { margin-bottom: 0; }
+  .now.bad { border-left-color: var(--bad); }
+  .now.over { border-left-color: var(--tide); }
+
+  section { padding: clamp(2.4rem, 5vw, 3.6rem) 0 0; }
+  section:last-of-type { padding-bottom: clamp(2.4rem, 5vw, 3.6rem); }
+  section > h2 { margin: 0 0 0.4rem; font-size: 1.55rem; line-height: 1.2; font-weight: 700; letter-spacing: -0.012em; }
+  section > h3 { margin: 1.6rem 0 0; font-size: 1rem; font-weight: 650; }
+  section > p { max-width: var(--measure); margin: 0.6rem 0; }
+  .note { font-size: 0.92rem; color: var(--soft); max-width: var(--measure); }
+
+  /* The steps, in the order they are done: a list to be read down, one row
+     each, with its number because the order is what it is about. */
+  .steps { list-style: none; margin: 1.4rem 0 0; padding: 0; counter-reset: step; max-width: 62rem; border-bottom: 1px solid var(--mist); }
+  .steps li {
+    counter-increment: step;
+    display: grid; grid-template-columns: minmax(11rem, 17rem) minmax(0, 1fr) minmax(9rem, auto); gap: 0.4rem 2rem; align-items: baseline;
+    padding: 1.05rem 0; border-top: 1px solid var(--mist);
+  }
+  .steps li[hidden] { display: none; } /* a step this setup does not have */
+  .steps .title { font-weight: 650; font-size: 1.125rem; }
+  .steps .title::before { content: counter(step) ". "; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
+  .steps .what { color: var(--soft); max-width: 54ch; }
+  .steps .what p { margin: 0; }
+  .steps .state { font-size: 0.9rem; color: var(--soft); text-align: right; font-variant-numeric: tabular-nums; }
+  .steps li.running .state { color: var(--ink); font-weight: 600; }
+  .steps li.done .state { color: var(--tide); font-weight: 600; }
+  .steps li.failed .state, .steps li.failed .far { color: var(--bad); font-weight: 600; }
+  .steps li.waiting .title { color: var(--soft); }
+
+  /* How far a step that downloads or reads a file is: a thin bar, and under
+     it the same in figures. */
+  .steps .bar { height: 0.4rem; margin: 0.75rem 0 0; max-width: 54ch; background: var(--mist); border-radius: 2px; overflow: hidden; }
+  .steps .bar span { display: block; height: 100%; width: 0; background: var(--tide); transition: width 0.4s linear; }
+  .steps li.failed .bar span { background: var(--bad); }
+  .steps .far { margin: 0.4rem 0 0; font-size: 0.92rem; color: var(--ink); font-variant-numeric: tabular-nums lining-nums; }
+  @media (prefers-reduced-motion: reduce) { .steps .bar span { transition: none; } }
+
+  .sent { margin: 0.8rem 0 0; padding: 0.5rem 0.65rem; max-width: 46rem; background: var(--sheet); border: 1px solid var(--mist); border-radius: 3px; overflow-wrap: anywhere; }
+  .sent a { color: var(--ink); text-decoration: none; }
+  .sent a:hover { text-decoration: underline; }
+  pre { margin: 0.8rem 0 0; padding: 0.65rem; max-width: 46rem; max-height: 26rem; overflow: auto; background: var(--sheet); border: 1px solid var(--mist); border-radius: 3px; font: 0.78rem/1.5 var(--code); white-space: pre; tab-size: 2; }
+
+  footer { padding: 2rem var(--side) 3rem; border-top: 1px solid var(--mist); font-size: 0.9rem; color: var(--soft); }
+  footer p { margin: 0.2rem 0; max-width: 68ch; }
+
+  @media (max-width: 720px) {
+    .steps li { grid-template-columns: 1fr; gap: 0.15rem; }
+    .steps .state { text-align: left; order: 2; }
+    .steps .what { order: 3; margin-top: 0.3rem; }
+  }
+
+  /* The server that sets itself up shows this page inside a window, over
+     the pages of the site (cmd/geoserver/popup.html). There it is what a
+     visitor needs and no more: what is happening, each step in a line, and
+     the one being done in full. What is only of the whole page is marked
+     "whole", and what is only of the window, "window". */
+  .window { display: none; }
+  .embedded .window { display: revert; }
+  .embedded .whole { display: none; }
+  html.embedded { background: var(--sheet); }
+  .embedded .page { padding: 0 1.5rem 1.3rem; }
+  .embedded .top { padding-top: 1.5rem; }
+  .embedded .top h1 { font-size: 1.5rem; line-height: 1.2; letter-spacing: -0.012em; }
+  .embedded .lead { font-size: 0.95rem; }
+  .embedded .now { margin-top: 1.1rem; font-size: 1rem; }
+  .embedded section, .embedded section:last-of-type { padding: 0; }
+  .embedded .steps { margin-top: 1.1rem; }
+  /* A step is a line, its name and how it stands, and under it what there
+     is to tell: only the one being done, or the one that failed, is told
+     in full. */
+  .embedded .steps li { grid-template-columns: minmax(0, 1fr) auto; gap: 0 1rem; padding: 0.6rem 0; }
+  .embedded .steps .title { font-size: 1rem; }
+  .embedded .steps .state { text-align: right; }
+  .embedded .steps .what { grid-column: 1 / -1; margin-top: 0; max-width: none; font-size: 0.95rem; }
+  .embedded .steps .bar { max-width: none; }
+  .embedded .steps .what > p:first-child { margin-top: 0.3rem; }
+  .embedded .steps li:not(.running):not(.failed) .what > p:first-child { display: none; }
+  .embedded .note { margin: 0.8rem 0 0; }
+  @media (max-width: 26rem) {
+    .embedded .steps li { grid-template-columns: 1fr; }
+    .embedded .steps .state { text-align: left; }
+  }
+</style>
+<script>
+  // Inside the window, and known before anything is drawn.
+  if (window.parent !== window) document.documentElement.classList.add('embedded');
+</script>
+</head>
+<body>
+
+<!-- The texts of this page are meant to be edited by hand, here. What changes
+     while the setup runs is filled in by the script at the end, from what the
+     program answers. -->
+
+<header class="masthead whole">
+  <span class="name">Helmut Kemper</span>
+</header>
+
+<main class="page">
+  <div class="top">
+    <h1 class="whole">Instalação</h1>
+    <h1 class="window">O site está sendo instalado</h1>
+    <p class="lead window">O servidor subiu sem os dados do mapa e está baixando e preparando tudo agora, sozinho. Quando o último passo terminar, esta janela some e o site fica livre para uso.</p>
+    <p class="lead whole">Este site está sendo montado agora, nesta máquina: os dados do mapa são baixados, gravados e indexados. Abaixo está cada passo, enquanto acontece. Quando o último terminar, esta página dá lugar ao site.</p>
+
+    <div class="now" id="now" aria-live="polite">
+      <p id="now-what">Perguntando ao instalador…</p>
+      <p class="small soft" id="now-more" hidden></p>
+    </div>
+  </div>
+
+  <section aria-labelledby="passos">
+    <h2 id="passos" class="whole">Os passos</h2>
+    <p class="lead whole">Um passo cujo resultado já está na pasta de dados não é refeito, e um download interrompido continua de onde parou.</p>
+
+    <ol class="steps" id="steps">
+      <li data-step="extract" class="waiting">
+        <span class="title">Baixar os dados do mapa</span>
+        <div class="what">
+          <p>O extrato do OpenStreetMap com o Sul do Brasil, que a Geofabrik publica todo dia. Uma cópia que já esteja nesta máquina é usada como está.</p>
+          <div class="bar" role="progressbar" aria-label="Baixado" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+          <p class="far" hidden></p>
+        </div>
+        <span class="state">Aguardando</span>
+      </li>
+      <li data-step="stores" class="waiting">
+        <span class="title">Gravar os arquivos do site</span>
+        <div class="what">
+          <p>Os pontos, as ruas e as relações do extrato passam para os arquivos que o servidor lê direto do disco, sem banco de dados. Feito isso, o extrato baixado é apagado: nada mais o lê.</p>
+          <div class="bar" role="progressbar" aria-label="Lido do extrato" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+          <p class="far" hidden></p>
+        </div>
+        <span class="state">Aguardando</span>
+      </li>
+      <li data-step="index" class="waiting">
+        <span class="title">Montar o índice</span>
+        <div class="what">
+          <p>O que responde o que há perto de um ponto: lugares, paradas e linhas de ônibus, e ruas, separados por quadrícula do mapa.</p>
+          <div class="bar" role="progressbar" aria-label="Feito" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+          <p class="far" hidden></p>
+        </div>
+        <span class="state">Aguardando</span>
+      </li>
+      <li data-step="map" class="waiting">
+        <span class="title">Recortar o mapa da região</span>
+        <div class="what">
+          <p>Os desenhos do mapa, tirados do mapa-múndi que o Protomaps publica todo dia, só na área que o site mostra.</p>
+          <div class="bar" role="progressbar" aria-label="Feito" aria-valuemin="0" aria-valuemax="100" hidden><span></span></div>
+          <p class="far" hidden></p>
+        </div>
+        <span class="state">Aguardando</span>
+      </li>
+    </ol>
+    <p class="note whole" id="reading"></p>
+    <p class="note window"><a href="/instalacao/" target="_blank" rel="noopener">Ver a instalação em detalhe</a>, com o pedido que esta janela faz e o retorno json.</p>
+
+    <h3 class="whole">Pedido</h3>
+    <p class="sent code whole"><a href="/v1/setup/steps">GET /v1/setup/steps</a></p>
+    <h3 class="whole">Retorno json</h3>
+    <pre id="raw" class="whole" tabindex="0" aria-label="Retorno json">…</pre>
+  </section>
+</main>
+
+<footer class="whole">
+  <p>O instalador é escrito em Go, só com a biblioteca padrão. Para recortar o mapa ele chama o go-pmtiles, do projeto Protomaps.</p>
+</footer>
+
+<script>
+'use strict';
+
+// What this page shows is what one endpoint of the program that sets the
+// site up answers, asked again every second while the page is in sight.
+// When the setup is over, the site answers at this address: either the
+// program gave the address up and the server of the site took it, or the
+// program is the server and has the site ready. The page then finds an
+// endpoint only the site has, and loads the address again.
+const address = '/v1/setup/steps';
+const siteAddress = '/v1/dataset';
+const every = 1000; // milliseconds
+
+// The server that sets itself up shows this page in a window over the pages
+// of the site, and alone at an address of its own. In the window it speaks
+// to a visitor, who has no terminal to look at, and it tells the page that
+// holds the window two things: how tall it is, and that the site is there.
+const embedded = window.parent !== window;
+const ownAddress = '/instalacao/';
+const tell = (message) => window.parent.postMessage(message, location.origin);
+const words = embedded ? {
+  failed: 'O servidor tenta de novo sozinho, mais tarde, e aproveita o que já foi feito.',
+  over: 'O site abre em instantes.',
+  waiting: 'Esperando o site abrir.',
+  silent: 'O servidor não respondeu.',
+  stillAsking: 'Esta janela segue perguntando; o que está abaixo é da última leitura.',
+} : {
+  failed: 'O motivo está no terminal, ou no registro, do programa que instala. O que já foi feito é aproveitado na próxima tentativa.',
+  over: 'Esta página passa para o site assim que o servidor subir neste endereço.',
+  waiting: 'Esperando o servidor do site subir neste endereço. Se a instalação foi rodada à mão, falta subir o servidor: o comando está no fim do que ela escreveu no terminal.',
+  silent: 'O instalador não respondeu.',
+  stillAsking: 'Se ele foi interrompido, é só rodar de novo: continua de onde parou. Esta página segue perguntando; o que está abaixo é da última leitura.',
+};
+
+const put = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+const number = (value, decimals) => value.toLocaleString('pt-BR', { minimumFractionDigits: decimals || 0, maximumFractionDigits: decimals || 0 });
+
+// sizes writes two sizes in the unit that suits the larger one, so that
+// "1.234 MB de 2.010 MB" reads as parts of the same thing.
+function sizes(done, total) {
+  const [unit, name] = total >= 10e6 ? [1e6, 'MB'] : total >= 10e3 ? [1e3, 'kB'] : [1, 'B'];
+  return [number(Math.floor(done / unit)) + ' ' + name, number(Math.floor(total / unit)) + ' ' + name];
+}
+
+// speed writes bytes per second.
+const speed = (rate) => rate >= 1e6 ? number(rate / 1e6, 1) + ' MB/s' : number(Math.round(rate / 1e3)) + ' kB/s';
+
+// span writes a length of time, in milliseconds, with the two units that matter.
+function span(length) {
+  const seconds = Math.max(0, Math.round(length / 1000));
+  const parts = [[3600, 'h'], [60, 'min'], [1, 's']];
+  const first = parts.findIndex(([size]) => seconds >= size);
+  if (first < 0) return 'menos de 1 s';
+  const one = Math.floor(seconds / parts[first][0]);
+  const rest = first + 1 < parts.length ? Math.floor((seconds % parts[first][0]) / parts[first + 1][0]) : 0;
+  return one + ' ' + parts[first][1] + (rest ? ' ' + rest + ' ' + parts[first + 1][1] : '');
+}
+
+// left writes how long something still takes, roughly: nobody needs the
+// seconds of a guess.
+function left(seconds) {
+  if (seconds < 60) return 'menos de 1 min';
+  const minutes = Math.round(seconds / 60);
+  return 'cerca de ' + (minutes < 60 ? minutes + ' min' : Math.floor(minutes / 60) + ' h ' + (minutes % 60) + ' min');
+}
+
+// pretty writes a JSON value over several lines, set in by level.
+function pretty(value, margin) {
+  const inner = margin + '  ';
+  if (Array.isArray(value)) {
+    return value.length ? '[\n' + value.map((one) => inner + pretty(one, inner)).join(',\n') + '\n' + margin + ']' : '[]';
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    return keys.length ? '{\n' + keys.map((key) => inner + JSON.stringify(key) + ': ' + pretty(value[key], inner)).join(',\n') + '\n' + margin + '}' : '{}';
+  }
+  return JSON.stringify(value);
+}
+
+// The rows of the list are in the page, one for each step this page knows.
+// A step the answer does not have is not of this setup, and its row goes
+// away; a step this page does not know is let pass.
+const rows = new Map([...document.querySelectorAll('#steps li')].map((row) => [row.dataset.step, row]));
+const skipped = { extract: 'Não foi preciso baixar' };
+
+// How fast a step goes is worked out here, from the readings of the last
+// ten seconds: the answer says how far the step is, not how fast.
+const readings = new Map();
+function rate(step, at) {
+  let seen = readings.get(step.step);
+  if (!seen || step.state !== 'running' || (seen.length && step.bytesDone < seen[seen.length - 1][1])) readings.set(step.step, seen = []);
+  if (step.state !== 'running') return 0;
+  seen.push([at, step.bytesDone]);
+  while (seen.length > 2 && at - seen[0][0] > 10000) seen.shift();
+  const [since, before] = seen[0];
+  return at - since >= 2000 ? (step.bytesDone - before) * 1000 / (at - since) : 0;
+}
+
+// far writes how far a step that has a size is.
+function far(step, at) {
+  if (!step.bytesTotal) return '';
+  const [done, total] = sizes(step.bytesDone, step.bytesTotal);
+  const part = number(Math.floor(step.bytesDone * 100 / step.bytesTotal)) + '%';
+  const all = step.bytesDone >= step.bytesTotal;
+  const perSecond = rate(step, at);
+  if (step.step === 'extract') {
+    if (step.state === 'done') return 'O arquivo tem ' + total + '.';
+    if (step.state === 'failed') return all ? 'Os ' + total + ' chegaram, mas a conferência do arquivo não passou.' : 'Parou em ' + done + ' de ' + total + ' (' + part + ').';
+    if (all) return total + ', tudo aqui. Conferindo o arquivo com o MD5 que o servidor publica.';
+    let text = done + ' de ' + total + ' (' + part + ')';
+    if (perSecond > 0) text += ', a ' + speed(perSecond) + '. Faltam ' + left((step.bytesTotal - step.bytesDone) / perSecond);
+    return text + '.';
+  }
+  if (step.state === 'done') return 'Extrato de ' + total + ', lido até o fim.';
+  if (step.state === 'failed') return 'Parou com ' + done + ' de ' + total + ' lidos (' + part + ').';
+  if (all) return 'Extrato lido até o fim. Fechando os arquivos.';
+  return 'Lidos ' + done + ' de ' + total + ' do extrato (' + part + ').';
+}
+
+// state writes the state of a step, with the time it has been taking or took.
+function state(step, at) {
+  switch (step.state) {
+    case 'running': return 'Em andamento há ' + span(at - Date.parse(step.started));
+    case 'done': return 'Concluído em ' + span(Date.parse(step.finished) - Date.parse(step.started));
+    case 'skipped': return skipped[step.step] || 'Já estava pronto';
+    case 'failed': return 'Parou aqui';
+    default: return 'Aguardando';
+  }
+}
+
+// How the setup ended, once this page saw it end: 'done' or 'failed'.
+let ended = '';
+
+// show writes what the program answered. At is the clock of the program,
+// which may not be that of this browser.
+function show(reply, at, took) {
+  const steps = reply.data.filter((step) => rows.has(step.step));
+  for (const [name, row] of rows) row.hidden = !steps.some((step) => step.step === name);
+  for (const step of steps) {
+    const row = rows.get(step.step);
+    row.className = step.state;
+    put(row.querySelector('.state'), state(step, at));
+    // A step with a size says how far it is in words, and while it is not
+    // over also as a bar.
+    const text = far(step, at);
+    const bar = row.querySelector('.bar');
+    const words = row.querySelector('.far');
+    words.hidden = !text;
+    bar.hidden = !text || step.state === 'done';
+    if (text) {
+      const percent = Math.floor(step.bytesDone * 100 / step.bytesTotal);
+      bar.firstElementChild.style.width = percent + '%';
+      bar.setAttribute('aria-valuenow', String(percent));
+      put(words, text);
+    }
+  }
+
+  const now = document.getElementById('now');
+  const what = document.getElementById('now-what');
+  const more = document.getElementById('now-more');
+  const failed = steps.findIndex((step) => step.state === 'failed');
+  const running = steps.findIndex((step) => step.state === 'running');
+  const over = steps.length > 0 && steps.every((step) => step.state === 'done' || step.state === 'skipped');
+  now.className = 'now' + (failed >= 0 ? ' bad' : over ? ' over' : '');
+  if (failed >= 0) {
+    ended = 'failed';
+    put(what, 'A instalação parou no passo ' + (failed + 1) + '.');
+    put(more, words.failed);
+  } else if (over) {
+    ended = 'done';
+    put(what, 'Instalação concluída.');
+    put(more, words.over);
+  } else {
+    ended = '';
+    const next = running >= 0 ? running : steps.findIndex((step) => step.state === 'waiting');
+    put(what, steps.length ? 'Passo ' + (next + 1) + ' de ' + steps.length + (running >= 0 ? ' em andamento.' : ' vai começar.') : 'O instalador está começando.');
+    put(more, '');
+  }
+  more.hidden = !more.textContent;
+
+  put(document.getElementById('reading'), 'Lido às ' + new Date().toLocaleTimeString('pt-BR') + (took === null ? '' : '; o instalador levou ' + number(took, 3) + ' ms') + '.');
+  put(document.getElementById('raw'), pretty(reply, ''));
+}
+
+// gone says that nobody answered at the address of the steps.
+function gone() {
+  const now = document.getElementById('now');
+  const what = document.getElementById('now-what');
+  const more = document.getElementById('now-more');
+  if (ended === 'done') {
+    put(what, 'Instalação concluída.');
+    put(more, words.waiting);
+  } else if (ended !== 'failed') {
+    now.className = 'now bad';
+    put(what, words.silent);
+    put(more, words.stillAsking);
+  }
+  more.hidden = !more.textContent;
+}
+
+// read asks for the steps and shows them. When they cannot be had, the
+// program may have ended and the site may be in its place: then the page
+// goes there.
+let reading = false;
+async function read() {
+  if (reading) return;
+  reading = true;
+  try {
+    const response = await fetch(address, { cache: 'no-store' });
+    if (!response.ok) throw new Error(String(response.status));
+    const took = /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
+    const at = Date.parse(response.headers.get('Date') || '') || Date.now();
+    // The header tells whole seconds: this browser's clock is kept unless
+    // the two are plainly apart.
+    show(await response.json(), Math.abs(at - Date.now()) > 2000 ? at : Date.now(), took ? Number(took[1]) : null);
+  } catch (error) {
+    let site = false;
+    try { site = (await fetch(siteAddress, { cache: 'no-store' })).ok; } catch (error) { /* nobody there yet */ }
+    if (site) {
+      // In the window, the page that holds it loads itself again. Alone,
+      // this page goes to the site: its own address is not of the site, and
+      // any other it was shown at is an address of the site by now.
+      if (embedded) tell({ installed: true });
+      else location.replace(location.pathname === ownAddress ? '/' : location.pathname + location.search);
+      return;
+    }
+    gone();
+  } finally {
+    reading = false;
+  }
+}
+
+// The window is as tall as what this page shows, which changes as the steps go.
+if (embedded) new ResizeObserver(() => tell({ installHeight: Math.ceil(document.body.getBoundingClientRect().height) })).observe(document.body);
+
+setInterval(() => { if (!document.hidden) read(); }, every);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) read(); });
+read();
+</script>
+</body>
+</html>

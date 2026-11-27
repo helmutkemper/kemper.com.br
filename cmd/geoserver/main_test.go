@@ -1,0 +1,704 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"testing"
+
+	"portfolio/internal/api"
+	"portfolio/internal/geo/fullscan"
+	"portfolio/internal/geo/importer"
+	"portfolio/internal/geo/nearby"
+	"portfolio/internal/geo/nodestore"
+	"portfolio/internal/geo/pbf/pbftest"
+	"portfolio/internal/geo/relstore"
+	"portfolio/internal/geo/route"
+	"portfolio/internal/geo/waystore"
+	"portfolio/internal/visits"
+)
+
+// site imports a street 660 m long, running east from the origin, with a cash
+// machine and a bus stop at its start and a bus line along it, and returns
+// the handler serving it.
+func site(t *testing.T) http.Handler { return siteWithTiles(t, nil, "") }
+
+// siteWithTiles is site with a file of map tiles, or none.
+func siteWithTiles(t *testing.T, mapTiles *tiles, online string) http.Handler {
+	t.Helper()
+	return siteWith(t, mapTiles, online, api.Budget{}) // no limit: these tests ask as fast as they can
+}
+
+// siteWith is siteWithTiles with a limit to what one visitor may ask.
+func siteWith(t *testing.T, mapTiles *tiles, online string, budget api.Budget) http.Handler {
+	t.Helper()
+	return siteSeen(t, mapTiles, online, budget, nil, "") // the visits are not counted
+}
+
+// siteSeen is siteWith with the visits to its pages counted, and told to
+// who has a key.
+func siteSeen(t *testing.T, mapTiles *tiles, online string, budget api.Budget, seen *visits.Counter, key string) http.Handler {
+	t.Helper()
+	nodes := []pbftest.Node{
+		{ID: 1, LatE7: -80_000_000, LonE7: -349_000_000},
+		{ID: 2, LatE7: -80_000_000, LonE7: -348_940_000},
+		{ID: 3, LatE7: -80_001_000, LonE7: -349_000_000, Tags: [][2]string{{"amenity", "atm"}, {"operator", "Banco do Brasil"}}},
+		{ID: 4, LatE7: -80_000_500, LonE7: -348_999_000, Tags: [][2]string{{"highway", "bus_stop"}, {"name", "Parada <b>1</b>"}}},
+		{ID: 5, LatE7: -80_002_000, LonE7: -349_001_000, Tags: [][2]string{{"amenity", "bank"}}},
+	}
+	ways := []pbftest.Way{{ID: 10, Refs: []int64{1, 2}, Tags: [][2]string{{"highway", "residential"}, {"name", "Rua Um"}}}}
+	relations := []pbftest.Relation{{ID: 100, Members: []pbftest.Member{{Type: 1, ID: 10}},
+		Tags: [][2]string{{"type", "route"}, {"route", "bus"}, {"ref", "042"}, {"from", "Centro"}, {"to", "Praia"}}}}
+	file, err := pbftest.EncodeBytes(nodes, pbftest.Options{Dense: true, Sorted: true, Ways: ways, Relations: relations})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if _, err := importer.Import(context.Background(), bytes.NewReader(file), dir, importer.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var stores fullscan.Stores
+	if stores.Nodes, err = nodestore.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stores.Nodes.Close() })
+	if stores.Ways, err = waystore.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stores.Ways.Close() })
+	if stores.Relations, err = relstore.Open(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stores.Relations.Close() })
+	if _, err := nearby.Build(stores, dir); err != nil {
+		t.Fatal(err)
+	}
+	index, err := nearby.Open(dir, stores)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { index.Close() })
+	return handler(dir, index, route.Router{Stores: stores, Index: index}, mapTiles, online, budget, seen, key)
+}
+
+func get(t *testing.T, site http.Handler, method, address string) (int, string) {
+	t.Helper()
+	recorder := httptest.NewRecorder()
+	site.ServeHTTP(recorder, httptest.NewRequest(method, address, nil))
+	return recorder.Code, recorder.Body.String()
+}
+
+func TestPageAndPaths(t *testing.T) {
+	site := site(t)
+
+	// The home page: who made the site, what the server holds, and the way
+	// to the demonstrations. Everything it loads comes from this server; the
+	// only other addresses in it are links for people to follow. What it
+	// asks, it asks of the endpoints under /v1.
+	status, home := get(t, site, "GET", "/")
+	if status != http.StatusOK || !strings.Contains(home, "<h1>") || !strings.Contains(home, "/v1/dataset") || !strings.Contains(home, "/v1/transit/stops/nearby") ||
+		!strings.Contains(home, `href="/painel/pontos-de-interesse/"`) || !strings.Contains(home, `href="/painel/rota/"`) || strings.Contains(home, "/painel/faixa/") || !strings.Contains(home, `href="/painel/na-rota/"`) || !strings.Contains(home, `href="/painel/ruas/"`) || !strings.Contains(home, `href="/painel/paradas/"`) || !strings.Contains(home, `href="/painel/onibus/"`) || strings.Contains(home, `href="/painel/"`) || strings.Contains(home, "Onde morar") ||
+		!strings.Contains(home, `href="/assets/site.css"`) || strings.Contains(home, "/api/") || strings.Contains(home, "/mapa") {
+		t.Errorf("home page: status %d, %d bytes", status, len(home))
+	}
+	// It opens with who made it and what he is looking for, and with the
+	// ways to reach him: nothing about the map, which is one of the things
+	// the site has. The name of the tab and what a pasted link shows say the
+	// same.
+	opening, demos := strings.Index(home, `<div class="opening">`), strings.Index(home, `<section id="demonstracoes">`)
+	if opening < 0 || demos < opening {
+		t.Fatalf("the home page is not an opening and then the demonstrations: at %d, %d", opening, demos)
+	}
+	for _, part := range []string{"<h1>25 anos fazendo software rápido e barato de manter.</h1>",
+		"Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.", `href="#demonstracoes"`, `href="https://www.linkedin.com/in/helmut-kemper"`, `href="https://github.com/helmutkemper"`} {
+		if !strings.Contains(home[opening:demos], part) {
+			t.Errorf("the opening of the home page lacks %q", part)
+		}
+	}
+	for _, word := range []string{"mapa", "Recife", "Porto Alegre", `class="live"`, `id="answer"`} {
+		if strings.Contains(home[opening:demos], word) {
+			t.Errorf("the opening of the home page has %q", word)
+		}
+	}
+	// The demonstrations come in three areas. The maps say why there is no
+	// database, show what the server answered when the page opened, and
+	// list their pages; what the server answered about itself and what is
+	// made with hardware are areas apart.
+	maps, observability, hardware, end := strings.Index(home, `<div class="area" id="mapas">`), strings.Index(home, `<div class="area" id="observabilidade">`), strings.Index(home, `<div class="area" id="hardware">`), strings.Index(home, `<section id="experiencia">`)
+	if maps < demos || observability < maps || hardware < observability || end < hardware {
+		t.Fatalf("the demonstrations are not the maps, the observability and the hardware, in that order: at %d, %d, %d, %d, %d", demos, maps, observability, hardware, end)
+	}
+	for _, c := range []struct {
+		name     string
+		area     string
+		has, not []string
+	}{
+		{"the maps", home[maps:observability], []string{"<h3>Mapas</h3>", "Tudo aqui roda sem banco de dados.", "é um serviço a menos para pagar e manter, e a velocidade não sofre.", `<div class="live"`, `id="answer"`, `id="por-que-porto-alegre"`,
+			`href="/painel/pontos-de-interesse/"`, `href="/painel/rota/"`, `href="/painel/na-rota/"`, `href="/painel/ruas/"`, `href="/painel/paradas/"`, `href="/painel/onibus/"`, `href="/painel/construcoes/"`, `href="` + gameAddress + `"`},
+			[]string{"/observabilidade/", "Rastreador"}},
+		{"the observability", home[observability:hardware], []string{"<h3>Observabilidade</h3>", `<a class="title" href="/observabilidade/">O servidor ao vivo</a>`, `<span class="state ready">Pronta</span>`}, []string{"/painel/", "Rastreador", gameAddress + `"`}},
+		{"the hardware", home[hardware:end], []string{"<h3>Hardware</h3>", `<span class="title">Rastreador de veículo</span>`, `<span class="state">Em desenvolvimento</span>`}, []string{"/painel/", "/observabilidade/", "<a "}},
+	} {
+		if strings.Count(c.area, `<ul class="demos">`) != 1 {
+			t.Errorf("%s: %d lists, want one", c.name, strings.Count(c.area, `<ul class="demos">`))
+		}
+		for _, part := range c.has {
+			if !strings.Contains(c.area, part) {
+				t.Errorf("the area of %s lacks %q", c.name, part)
+			}
+		}
+		for _, part := range c.not {
+			if strings.Contains(c.area, part) {
+				t.Errorf("the area of %s has %q, which is of another", c.name, part)
+			}
+		}
+	}
+	if strings.Count(home[demos:end], "<li>") != 10 || strings.Count(home[maps:observability], "<li>") != 8 || strings.Count(home, `<div class="area"`) != 3 {
+		t.Errorf("the home page lists %d demonstrations, %d of them of maps, in %d areas; want 10, 8 and 3", strings.Count(home[demos:end], "<li>"), strings.Count(home[maps:observability], "<li>"), strings.Count(home, `<div class="area"`))
+	}
+	for _, part := range []string{"<title>Helmut Kemper, desenvolvedor de software</title>", `<meta name="description" content="Helmut Kemper: 25 anos fazendo software rápido e barato de manter. Desenvolvedor, hoje principalmente em Go.`,
+		`<meta property="og:title" content="Helmut Kemper, desenvolvedor de software">`, `<meta property="og:description" content="25 anos fazendo software rápido e barato de manter.`, `<meta property="og:type" content="website">`} {
+		if !strings.Contains(home[:opening], part) {
+			t.Errorf("the head of the home page lacks %q", part)
+		}
+	}
+	if strings.Count(home, "<h1>") != 1 || strings.Contains(home, "programador") || strings.Contains(home, "cerca de 25 anos") {
+		t.Error("the home page has more than one headline, or still says what the opening now says in another way")
+	}
+	// After the demonstrations, the experience: the technologies by name, to
+	// be found at a glance, and where the history is. Nothing a visitor
+	// cannot check.
+	numbers := strings.Index(home, `<section id="numeros">`)
+	if numbers < end {
+		t.Fatalf("the experience is not between the demonstrations and the numbers: at %d, %d", end, numbers)
+	}
+	experience := home[end:numbers]
+	var stack []string
+	for _, item := range strings.Split(experience, "<li>")[1:] {
+		stack = append(stack, item[:strings.Index(item, "</li>")])
+	}
+	if strings.Join(stack, ", ") != "Go, C/C++, Microsserviços, Teste de caos, NATS, gRPC, Docker, ESP32" || !strings.Contains(experience, "<h2>Experiência</h2>") ||
+		!strings.Contains(experience, `O histórico de trabalho está no <a href="https://www.linkedin.com/in/helmut-kemper">LinkedIn</a>.`) {
+		t.Errorf("the experience: %q, in\n%s", stack, experience)
+	}
+	if !strings.Contains(home, `<a href="#experiencia">Experiência</a>`) {
+		t.Error("the links at the top do not lead to the experience")
+	}
+	for _, gone := range []string{"Como trabalho", "#trabalho", "TradesClub", "30 vezes", "AWS", "Começo por entender"} {
+		if strings.Contains(home, gone) {
+			t.Errorf("the home page still has %q", gone)
+		}
+	}
+	// The page of the strip is not in the list of the home page for now. It
+	// is still a page of the site, at its address.
+	if status, strip := get(t, site, "GET", "/painel/faixa/"); status != http.StatusOK || !strings.Contains(strip, "'/painel/faixa/': { title: 'Faixa'") {
+		t.Errorf("the page of the strip, which the home page does not list: status %d", status)
+	}
+	// Nor is the page of the roads a car can use, which is there for the
+	// game that is to come: a page of the site, at its address.
+	if status, roads := get(t, site, "GET", "/painel/malha/"); status != http.StatusOK || !strings.Contains(roads, "'/painel/malha/': { title: 'Malha de ruas', shows: ['roads.nearby']") || strings.Contains(home, "/painel/malha/") {
+		t.Errorf("the page of the roads, which the home page does not list: status %d, listed: %v", status, strings.Contains(home, "/painel/malha/"))
+	}
+	// The page of the buildings is listed, as a demonstration that is ready.
+	if status, buildings := get(t, site, "GET", "/painel/construcoes/"); status != http.StatusOK || !strings.Contains(buildings, "'/painel/construcoes/': { title: 'Construções', shows: ['buildings.nearby']") ||
+		!strings.Contains(home, `<a class="title" href="/painel/construcoes/">Construções</a>`) {
+		t.Errorf("the page of the buildings, which the home page lists: status %d, listed: %v", status, strings.Contains(home, "/painel/construcoes/"))
+	}
+	for _, loaded := range []string{`src="http`, `src="//`, `url(http`, `rel="stylesheet" href="http`, `@import`} {
+		if strings.Contains(home, loaded) {
+			t.Errorf("the home page loads something from another machine: %s", loaded)
+		}
+	}
+
+	// The panel of the API, at its own address, with or without the last
+	// slash, and what it asks: the endpoints under /v1, which package api
+	// tests one by one. Here, only that they are part of the site.
+	status, panel := get(t, site, "GET", "/painel/")
+	if status != http.StatusOK || !strings.Contains(panel, "maplibregl.Map") || !strings.Contains(panel, "/v1/categories") || !strings.Contains(panel, "/v1/places/nearby") ||
+		!strings.Contains(panel, "/v1/routes") || !strings.Contains(panel, "/v1/streets/search") || !strings.Contains(panel, "/v1/roads/nearby") || !strings.Contains(panel, "/v1/buildings/nearby") || !strings.Contains(panel, "/v1/transit/connections") || !strings.Contains(panel, "/v1/dataset") ||
+		!strings.Contains(panel, `href="/assets/site.css"`) || strings.Contains(panel, "/api/") {
+		t.Errorf("panel: status %d, %d bytes", status, len(panel))
+	}
+	// Every address of the panel is the same file, with or without the last
+	// slash, and the file knows what to show at each: its table of pages
+	// names them all. No page links to the first, which shows everything.
+	for _, address := range panelPages {
+		if status, body := get(t, site, "GET", address); status != http.StatusOK || body != panel || !strings.Contains(panel, "'"+address+"': {") {
+			t.Errorf("%s: status %d, %d bytes, in the table of pages: %v", address, status, len(body), strings.Contains(panel, "'"+address+"': {"))
+		}
+		bare := request(site, strings.TrimSuffix(address, "/"))
+		if bare.Code != http.StatusMovedPermanently || bare.Header().Get("Location") != address {
+			t.Errorf("%s without the slash: status %d, to %q", address, bare.Code, bare.Header().Get("Location"))
+		}
+	}
+	if len(panelPages) != 10 || panelPages[0] != "/painel/" || strings.Count(panel, "'/painel/") != len(panelPages)+1 {
+		t.Errorf("the pages of the panel: %v, and %d addresses in its table", panelPages, strings.Count(panel, "'/painel/"))
+	}
+	// The driving game, at its address, with or without the last slash. It
+	// asks two endpoints, for the roads and for the buildings around the
+	// car, and draws the map as the panel does: told the same style.
+	status, game := get(t, site, "GET", gameAddress)
+	if status != http.StatusOK || !strings.Contains(game, "<h1>Dirigir pelo mapa</h1>") || !strings.Contains(game, `<canvas id="view" width="400" height="225"`) ||
+		!strings.Contains(game, "'/v1/roads/nearby?lat='") || !strings.Contains(game, "'/v1/buildings/nearby?lat='") ||
+		strings.Count(game, "/v1/") != strings.Count(game, "/v1/roads/nearby")+strings.Count(game, "/v1/buildings/nearby") || !strings.Contains(game, `href="/assets/site.css"`) ||
+		!strings.Contains(game, "// world:start") || !strings.Contains(game, "// world:end") ||
+		!strings.Contains(game, `<button type="button" id="gas">Acelerar</button>`) || !strings.Contains(game, `id="steer-left"`) || !strings.Contains(game, `id="steer-right"`) ||
+		!strings.Contains(game, `id="map-open" aria-label="Abrir o mapa para mudar de lugar"`) || !strings.Contains(game, `id="map-go">Dirigir aqui</button>`) || !strings.Contains(game, `id="map-back">Voltar</button>`) {
+		t.Errorf("the game: status %d, %d bytes", status, len(game))
+	}
+	if strings.Count(game, "http") != 1 || !strings.Contains(game, "style: '"+onlineStyle+"'") || strings.Contains(game, styleMark) || strings.Contains(game, onlineMark) ||
+		!strings.Contains(game, `const onlineTiles = "";`) {
+		t.Error("the game without tiles should name the public style and no other address")
+	}
+	if bare := request(site, strings.TrimSuffix(gameAddress, "/")); bare.Code != http.StatusMovedPermanently || bare.Header().Get("Location") != gameAddress {
+		t.Errorf("the game without the slash: status %d, to %q", bare.Code, bare.Header().Get("Location"))
+	}
+	// The home page lists it, as something that is being made, before what
+	// is last in the list; the panel does not know of it.
+	listed := strings.Index(home, `<a class="title" href="`+gameAddress+`">Dirigir pelo mapa</a>`)
+	if listed < 0 || listed > strings.Index(home, "Rastreador de veículo") || listed < strings.Index(home, `href="/painel/onibus/"`) ||
+		!strings.Contains(home[listed:strings.Index(home, "Rastreador de veículo")], `<span class="state">Em desenvolvimento</span>`) || strings.Contains(panel, gameAddress) {
+		t.Error("the game should be in the list of the home page, as being made, after the demonstrations that are ready and before the last")
+	}
+	// Without a file of tiles, the only thing the page asks of another
+	// machine is the public style of the map.
+	if strings.Count(panel, "http") != 1 || !strings.Contains(panel, "style: '"+onlineStyle+"'") || strings.Contains(panel, styleMark) ||
+		!strings.Contains(panel, `const onlineTiles = "";`) {
+		t.Error("the panel without tiles should name the public style and no other address")
+	}
+	// An address for the tiles a file lacks is of no use without the file.
+	if alone := request(siteWithTiles(t, nil, "https://tiles.example/{z}/{x}/{y}.mvt"), "/painel/").Body.String(); alone != panel {
+		t.Error("without a file of tiles, the address of tiles on the internet should change nothing")
+	}
+	if status, body := get(t, site, "GET", "/v1/categories"); status != http.StatusOK || !strings.HasPrefix(body, `{"meta":{},"data":[{"id":"atm",`) {
+		t.Errorf("/v1/categories: status %d, %s", status, body)
+	}
+	// The cash machine and the bank of this map, by category.
+	if status, body := get(t, site, "GET", "/v1/places/nearby?lat=-8&lon=-34.9&categories=atm,bank"); status != http.StatusOK ||
+		!strings.Contains(body, `"id":"n3","name":"Banco do Brasil","category":"atm"`) || !strings.Contains(body, `"id":"n5","name":"","category":"bank"`) {
+		t.Errorf("/v1/places/nearby: status %d, %s", status, body)
+	}
+	// The one street of this map, from end to end, and a point with no street near it.
+	if status, body := get(t, site, "GET", "/v1/routes?from_lat=-8.0&from_lon=-34.9&to_lat=-8.0&to_lon=-34.894"); status != http.StatusOK ||
+		!strings.HasPrefix(body, `{"meta":{},"data":[{"mode":"car","meters":66`) || !strings.Contains(body, `"steps":[{"name":"Rua Um","meters":66`) ||
+		!strings.HasSuffix(body, `"line":[[-34.9,-8],[-34.894,-8]]}]}`) {
+		t.Errorf("/v1/routes: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/routes?from_lat=-8.0&from_lon=-34.9&to_lat=-8.2&to_lon=-34.9"); status != http.StatusUnprocessableEntity ||
+		!strings.HasPrefix(body, `{"meta":{"error":{"code":"no_street_near_to",`) || !strings.HasSuffix(body, `"data":[]}`) {
+		t.Errorf("/v1/routes with no street at the end: status %d, %s", status, body)
+	}
+	// The bus stop and the bus line of this map, and what the server holds.
+	if status, body := get(t, site, "GET", "/v1/transit/stops/nearby?lat=-8&lon=-34.9"); status != http.StatusOK || !strings.Contains(body, `{"stop":{"id":"n4","name":"Parada `) {
+		t.Errorf("/v1/transit/stops/nearby: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/transit/lines/nearby?lat=-8&lon=-34.9"); status != http.StatusOK ||
+		body != `{"meta":{},"data":[{"id":"r100","ref":"042","name":"Centro - Praia","network":""}]}` {
+		t.Errorf("/v1/transit/lines/nearby: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/transit/lines/path?id=r100"); status != http.StatusOK || !strings.HasSuffix(body, `"line":[[-34.9,-8],[-34.894,-8]]}]}`) {
+		t.Errorf("/v1/transit/lines/path: status %d, %s", status, body)
+	}
+	// The street again, by its name typed with a wrong letter.
+	if status, body := get(t, site, "GET", "/v1/streets/search?name=ruo+um&south=-8.01&west=-34.91&north=-7.99&east=-34.89"); status != http.StatusOK ||
+		body != `{"meta":{},"data":[{"street":{"name":"Rua Um","stretches":[{"meters":661,"line":[[-34.9,-8],[-34.894,-8]]}]},"typos":1}]}` {
+		t.Errorf("/v1/streets/search: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/transit/connections?from_lat=-8&from_lon=-34.9&to_lat=-8&to_lon=-34.894"); status != http.StatusOK ||
+		body != `{"meta":{},"data":[{"transitLine":{"id":"r100","ref":"042","name":"Centro - Praia","network":""},"direction":"both"}]}` {
+		t.Errorf("/v1/transit/connections: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/dataset"); status != http.StatusOK || !strings.Contains(body, `"nodes":5,"ways":1,"relations":1,"places":2,"transitLines":1}]}`) {
+		t.Errorf("/v1/dataset: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/metrics/requests"); status != http.StatusOK ||
+		!strings.HasPrefix(body, `{"meta":{},"data":[{"endpoint":{"method":"GET","path":"/v1/categories"},"since":"`) || !strings.Contains(body, `"requests":2,"clientErrors":1,`) {
+		t.Errorf("/v1/metrics/requests: status %d, %s", status, body)
+	}
+	// The same requests, by the minute they were answered in: at least one
+	// minute has some, and what asks about the server is not among them.
+	if status, body := get(t, site, "GET", "/v1/metrics/minutes"); status != http.StatusOK || !strings.HasPrefix(body, `{"meta":{},"data":[{"minute":"`) ||
+		!strings.Contains(body, `:00Z","requests":`) || !regexp.MustCompile(`"requests":[1-9]`).MatchString(body) || strings.Count(body, `"clientErrors":0,`) == strings.Count(body, `"clientErrors":`) {
+		t.Errorf("/v1/metrics/minutes: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/metrics/storage"); status != http.StatusOK ||
+		!strings.HasPrefix(body, `{"meta":{},"data":[{"file":"nodes.coord","kind":"store","bytes":`) || !strings.Contains(body, `{"file":"near.streets","kind":"index","bytes":`) {
+		t.Errorf("/v1/metrics/storage: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/metrics/volume"); status != http.StatusOK || !strings.HasPrefix(body, `{"meta":{},"data":[`) ||
+		(runtime.GOOS == "linux" && !strings.HasPrefix(body, `{"meta":{},"data":[{"bytes":`)) {
+		t.Errorf("/v1/metrics/volume: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/metrics/process"); status != http.StatusOK || !strings.HasPrefix(body, `{"meta":{},"data":[{"since":"`) || !strings.Contains(body, `"heapBytes":`) {
+		t.Errorf("/v1/metrics/process: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/nothing"); status != http.StatusNotFound || !strings.Contains(body, `"code":"not_found"`) {
+		t.Errorf("/v1/nothing: status %d, %s", status, body)
+	}
+
+	// Nothing but the pages and the questions is served: the page of the map
+	// and the two endpoints from before /v1 are gone. A path with ".." in it
+	// is first sent to its cleaned form, with a redirect whose number changed
+	// between versions of Go; what matters is where it ends: nowhere.
+	for _, address := range []string{"/index.html", "/home.html", "/map.html", "/panel.html", "/mapa", "/mapa/", "/painel/x", "/painel/pontos-de-interesse/x", "/painel/nada/", "/pontos-de-interesse/", "/rota/", "/faixa/", "/na-rota/", "/paradas/", "/onibus/", "/api", "/api/facts", "/api/answer?lat=-8&lon=-34.9", "/../etc/passwd", "/etc/passwd", "/v1"} {
+		recorder := httptest.NewRecorder()
+		site.ServeHTTP(recorder, httptest.NewRequest("GET", address, nil))
+		for hops := 0; recorder.Code >= 300 && recorder.Code < 400 && hops < 3; hops++ {
+			next := recorder.Header().Get("Location")
+			recorder = httptest.NewRecorder()
+			site.ServeHTTP(recorder, httptest.NewRequest("GET", next, nil))
+		}
+		if recorder.Code != http.StatusNotFound {
+			t.Errorf("%s: ends with status %d, want 404", address, recorder.Code)
+		}
+	}
+	if status, _ := get(t, site, "POST", "/painel/"); status != http.StatusMethodNotAllowed {
+		t.Errorf("POST: status %d", status)
+	}
+}
+
+// The page of what the endpoints answered: at its own address, linked from
+// the home page, asking one endpoint and nothing of any other machine. It
+// has no map, and takes nothing from the panel.
+func TestObservabilityPage(t *testing.T) {
+	site := site(t)
+	status, page := get(t, site, "GET", "/observabilidade/")
+	if status != http.StatusOK || !strings.Contains(page, "<h1>Observabilidade</h1>") || !strings.Contains(page, "'/v1/metrics/requests'") ||
+		!strings.Contains(page, `href="/assets/site.css"`) || !strings.Contains(page, "Retorno json") ||
+		strings.Contains(page, "maplibre") || strings.Contains(page, "pmtiles") || strings.Contains(page, "http") || strings.Contains(page, "/api/") {
+		t.Errorf("the page: status %d, %d bytes", status, len(page))
+	}
+	for _, loaded := range []string{`src="`, `url(`, `@import`, "import(", "XMLHttpRequest", "WebSocket", "EventSource"} {
+		if strings.Contains(page, loaded) {
+			t.Errorf("the page loads something it should not: %s", loaded)
+		}
+	}
+	// The only things it asks are its six endpoints.
+	asked := 0
+	for _, endpoint := range []string{"/v1/metrics/requests", "/v1/metrics/minutes", "/v1/metrics/storage", "/v1/metrics/volume", "/v1/metrics/process", "/v1/metrics/limits"} {
+		if !strings.Contains(page, "'"+endpoint+"'") {
+			t.Errorf("the page does not ask %s", endpoint)
+		}
+		asked += strings.Count(page, endpoint)
+	}
+	if strings.Count(page, "fetch(") != 1 || strings.Count(page, "/v1/") != asked {
+		t.Errorf("the page asks for more than its endpoints")
+	}
+	bare := request(site, "/observabilidade")
+	if bare.Code != http.StatusMovedPermanently || bare.Header().Get("Location") != "/observabilidade/" {
+		t.Errorf("without the slash: status %d, to %q", bare.Code, bare.Header().Get("Location"))
+	}
+	answer := request(site, "/observabilidade/")
+	if answer.Header().Get("Content-Type") != "text/html; charset=utf-8" || answer.Header().Get("Cache-Control") != "no-store" {
+		t.Errorf("headers: %v", answer.Header())
+	}
+	for _, address := range []string{"/observabilidade/x", "/observabilidade/index.html", "/observability.html", "/observability/", "/painel/observabilidade/", "/metrics"} {
+		if status, _ := get(t, site, "GET", address); status != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", address, status)
+		}
+	}
+	if status, _ := get(t, site, "POST", "/observabilidade/"); status != http.StatusMethodNotAllowed {
+		t.Errorf("POST: status %d", status)
+	}
+
+	// The home page leads to it, and the panel does not know of it.
+	_, home := get(t, site, "GET", "/")
+	_, panel := get(t, site, "GET", "/painel/")
+	if !strings.Contains(home, `<a class="title" href="/observabilidade/">O servidor ao vivo</a>`) || strings.Contains(panel, "observabilidade") || strings.Contains(panel, "/v1/metrics") {
+		t.Error("the home page should link to it, and the panel should not mention it")
+	}
+}
+
+// The list of demonstrations of the home page: the page of what was
+// answered comes first, and the last two are not ready and say so. The
+// driving game, which is being made, has a page to try; the last one has no
+// page to link to.
+func TestDemonstrationsOfTheHomePage(t *testing.T) {
+	_, home := get(t, site(t), "GET", "/")
+	// Three lists, one for each area: the maps, the observability, the
+	// hardware.
+	var lists [][]string
+	all := ""
+	for _, rest := range strings.Split(home, `<ul class="demos">`)[1:] {
+		list := rest[:strings.Index(rest, "</ul>")]
+		lists = append(lists, strings.Split(list, "<li>")[1:])
+		all += list
+	}
+	if len(lists) != 3 || len(lists[0]) != 8 || len(lists[1]) != 1 || len(lists[2]) != 1 {
+		t.Fatalf("%d lists of demonstrations: %v", len(lists), lists)
+	}
+	if strings.Count(all, `<span class="state ready">Pronta</span>`) != 8 || strings.Count(all, `<a class="title" href="/`) != 9 {
+		t.Fatalf("%d demonstrations ready, %d with a page", strings.Count(all, `<span class="state ready">Pronta</span>`), strings.Count(all, `<a class="title" href="/`))
+	}
+	maps := lists[0]
+	if !strings.Contains(maps[0], `href="/painel/pontos-de-interesse/"`) || !strings.Contains(maps[1], `href="/painel/rota/"`) {
+		t.Errorf("the first two of the maps: %s", maps[0]+maps[1])
+	}
+	// The game is the last of the maps, as something that is being made, and
+	// the buildings are the last of those that are ready, right above it.
+	game := maps[len(maps)-1]
+	if !strings.Contains(game, `<a class="title" href="/jogo/">Dirigir pelo mapa</a>`) || !strings.Contains(game, `<span class="state">Em desenvolvimento</span>`) || strings.Contains(game, "Pronta") {
+		t.Errorf("the last of the maps: %s", game)
+	}
+	buildings := maps[len(maps)-2]
+	if !strings.Contains(buildings, `<a class="title" href="/painel/construcoes/">Construções</a>`) || !strings.Contains(buildings, `<span class="state ready">Pronta</span>`) ||
+		!strings.Contains(buildings, "As casas, os prédios e os galpões em volta de um ponto do mapa") || !strings.Contains(buildings, "A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.") {
+		t.Errorf("the one above the game: %s", buildings)
+	}
+	live := lists[1][0]
+	if !strings.Contains(live, `<a class="title" href="/observabilidade/">O servidor ao vivo</a>`) || !strings.Contains(live, `<span class="state ready">Pronta</span>`) ||
+		!strings.Contains(live, "O que este servidor respondeu desde que subiu") {
+		t.Errorf("the one of the observability: %s", live)
+	}
+	tracker := lists[2][0]
+	if !strings.Contains(tracker, `<span class="title">Rastreador de veículo</span>`) || !strings.Contains(tracker, `<span class="state">Em desenvolvimento</span>`) ||
+		strings.Contains(tracker, "<a ") || strings.Contains(tracker, "href") || strings.Contains(tracker, "Pronta") {
+		t.Errorf("the one of the hardware: %s", tracker)
+	}
+}
+
+// request sends a GET with optional headers and returns the answer.
+func request(site http.Handler, address string, headers ...string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	sent := httptest.NewRequest("GET", address, nil)
+	for i := 0; i+1 < len(headers); i += 2 {
+		sent.Header.Set(headers[i], headers[i+1])
+	}
+	site.ServeHTTP(recorder, sent)
+	return recorder
+}
+
+func TestBundledFiles(t *testing.T) {
+	site := site(t)
+	library := request(site, "/assets/maplibre-gl.js")
+	if library.Code != http.StatusOK || library.Body.Len() < 500_000 || !strings.Contains(library.Header().Get("Content-Type"), "javascript") {
+		t.Errorf("map library: status %d, %d bytes, %q", library.Code, library.Body.Len(), library.Header().Get("Content-Type"))
+	}
+	for address, kind := range map[string]string{
+		"/assets/maplibre-gl.css":                       "text/css",
+		"/assets/pmtiles.js":                            "javascript",
+		"/assets/sprites/light.json":                    "json",
+		"/assets/sprites/light@2x.png":                  "image/png",
+		"/assets/fonts/Noto%20Sans%20Regular/0-255.pbf": "protobuf",
+		"/assets/fonts/Noto%20Sans%20Medium/0-255.pbf":  "protobuf",
+		"/assets/fonts/Noto%20Sans%20Italic/0-255.pbf":  "protobuf",
+		"/assets/site.css":                              "text/css",
+		"/assets/site-fonts/Archivo.woff2":              "woff2",
+		"/assets/favicon.svg":                           "svg",
+	} {
+		got := request(site, address)
+		if got.Code != http.StatusOK || got.Body.Len() == 0 || !strings.Contains(got.Header().Get("Content-Type"), kind) {
+			t.Errorf("%s: status %d, %d bytes, %q", address, got.Code, got.Body.Len(), got.Header().Get("Content-Type"))
+		}
+		// A browser keeps the file and asks each time whether it is still
+		// the one: the answer to that is short, and a new version of the
+		// program is never hidden behind an old copy.
+		tag := got.Header().Get("ETag")
+		if len(tag) < 10 || got.Header().Get("Cache-Control") != "no-cache" {
+			t.Errorf("%s: ETag %q, Cache-Control %q", address, tag, got.Header().Get("Cache-Control"))
+		}
+		if again := request(site, address, "If-None-Match", tag); again.Code != http.StatusNotModified || again.Body.Len() != 0 {
+			t.Errorf("%s, asked again with its tag: status %d, %d bytes", address, again.Code, again.Body.Len())
+		}
+		if other := request(site, address, "If-None-Match", `"another"`); other.Code != http.StatusOK || other.Body.Len() == 0 {
+			t.Errorf("%s, asked with the tag of another version: status %d", address, other.Code)
+		}
+	}
+	// Two files do not share a tag.
+	if css, font := request(site, "/assets/site.css"), request(site, "/assets/maplibre-gl.css"); css.Header().Get("ETag") == font.Header().Get("ETag") {
+		t.Error("two different files have the same tag")
+	}
+	// A range of letters that is not bundled is answered with nothing, not
+	// with an error; anything else that does not exist is not found.
+	if missing := request(site, "/assets/fonts/Noto%20Sans%20Regular/19968-20223.pbf"); missing.Code != http.StatusOK || missing.Body.Len() != 0 {
+		t.Errorf("a range of letters that is not bundled: status %d, %d bytes", missing.Code, missing.Body.Len())
+	}
+	for _, address := range []string{"/assets/", "/assets/fonts/", "/assets/nothing.js", "/assets/fonts/x.txt", "/assets/../main.go", "/assets/%2e%2e/main.go"} {
+		got := request(site, address)
+		for hops := 0; got.Code >= 300 && got.Code < 400 && hops < 3; hops++ {
+			got = request(site, got.Header().Get("Location"))
+		}
+		if got.Code != http.StatusNotFound {
+			t.Errorf("%s: ends with status %d, want 404", address, got.Code)
+		}
+	}
+}
+
+func TestMapSource(t *testing.T) {
+	// Without a file of tiles the style is the public one, and there are no tiles to give.
+	online := site(t)
+	if style := request(online, "/style.json"); style.Code != http.StatusNotFound {
+		t.Errorf("style without tiles: status %d", style.Code)
+	}
+	for _, address := range []string{"/tiles/map.pmtiles", "/tiles/0-0/map.pmtiles"} {
+		if got := request(online, address); got.Code != http.StatusNotFound {
+			t.Errorf("%s without a file of tiles: status %d", address, got.Code)
+		}
+	}
+
+	// With one, the style points at this server and nowhere else, and the
+	// file is served a piece at a time.
+	content := make([]byte, 100_000)
+	for i := range content {
+		content[i] = byte(i * 7)
+	}
+	path := filepath.Join(t.TempDir(), "map.pmtiles")
+	if err := os.WriteFile(path, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mapTiles, err := openTiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { mapTiles.file.Close() })
+	offline := siteWithTiles(t, mapTiles, "")
+
+	// The page names the style of this server and no address of any other.
+	if body := request(offline, "/painel/").Body.String(); !strings.Contains(body, "style: '/style.json'") || strings.Contains(body, "http") ||
+		!strings.Contains(body, `const onlineTiles = "";`) || strings.Contains(body, onlineMark) {
+		t.Error("the page with tiles should ask nothing of another machine")
+	}
+	// Unless the server is told where the tiles the file lacks can be had:
+	// the page gets that address, as a text of its script, and no other.
+	const elsewhere = "https://tiles.example/v4/{z}/{x}/{y}.mvt?key=a1&more=<b>"
+	completed := request(siteWithTiles(t, mapTiles, elsewhere), "/painel/rota/").Body.String()
+	if !strings.Contains(completed, `const onlineTiles = "https://tiles.example/v4/{z}/{x}/{y}.mvt?key=a1\u0026more=\u003cb\u003e";`) ||
+		strings.Count(completed, "http") != 1 || !strings.Contains(completed, "style: '/style.json'") {
+		t.Error("the page with tiles and an address for the ones that are missing should name that address, once")
+	}
+
+	style := request(offline, "/style.json")
+	var decoded struct {
+		Glyphs, Sprite string
+		Sources        map[string]struct{ Type, URL string }
+		Layers         []map[string]any
+	}
+	if err := json.Unmarshal(style.Body.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	// The tiles are at an address of this server that names this file.
+	tilesAt := mapTiles.address()
+	if !strings.HasPrefix(tilesAt, "/tiles/") || !strings.HasSuffix(tilesAt, "/map.pmtiles") || len(tilesAt) < len("/tiles/x-x/map.pmtiles") {
+		t.Fatalf("address of the tiles: %q", tilesAt)
+	}
+	if decoded.Glyphs != "http://example.com/assets/fonts/{fontstack}/{range}.pbf" || decoded.Sprite != "http://example.com/assets/sprites/light" ||
+		decoded.Sources["protomaps"].URL != "pmtiles://http://example.com"+tilesAt || decoded.Sources["protomaps"].Type != "vector" || len(decoded.Layers) < 50 {
+		t.Errorf("style: glyphs %q, sprite %q, source %+v, %d layers", decoded.Glyphs, decoded.Sprite, decoded.Sources["protomaps"], len(decoded.Layers))
+	}
+	if strings.Count(style.Body.String(), "http") != strings.Count(style.Body.String(), "http://example.com")+2 { // the two links of the credits
+		t.Error("the style refers to another machine")
+	}
+	// Behind a proxy that speaks https, the addresses are https too.
+	if secure := request(offline, "/style.json", "X-Forwarded-Proto", "https"); !strings.Contains(secure.Body.String(), `"https://example.com/assets/sprites/light"`) {
+		t.Error("the style ignores X-Forwarded-Proto")
+	}
+
+	piece := request(offline, tilesAt, "Range", "bytes=1000-1999")
+	if piece.Code != http.StatusPartialContent || !bytes.Equal(piece.Body.Bytes(), content[1000:2000]) || piece.Header().Get("Content-Range") != "bytes 1000-1999/100000" {
+		t.Errorf("a piece of the tiles: status %d, %d bytes, %q", piece.Code, piece.Body.Len(), piece.Header().Get("Content-Range"))
+	}
+	if whole := request(offline, tilesAt); whole.Code != http.StatusOK || !bytes.Equal(whole.Body.Bytes(), content) {
+		t.Errorf("the whole file: status %d, %d bytes", whole.Code, whole.Body.Len())
+	}
+	// A browser keeps the pieces it got and, asking for more, says which
+	// file its pieces are of. The answer must then be the piece, not the
+	// whole file: the map library takes the whole file for an error.
+	tag := piece.Header().Get("ETag")
+	if len(tag) < 5 || tag[0] != '"' || !strings.Contains(piece.Header().Get("Cache-Control"), "immutable") {
+		t.Errorf("a piece of the tiles: ETag %q, Cache-Control %q", tag, piece.Header().Get("Cache-Control"))
+	}
+	for _, condition := range []string{tag, piece.Header().Get("Last-Modified")} {
+		more := request(offline, tilesAt, "Range", "bytes=2000-2999", "If-Range", condition)
+		if more.Code != http.StatusPartialContent || !bytes.Equal(more.Body.Bytes(), content[2000:3000]) {
+			t.Errorf("another piece, If-Range %s: status %d, %d bytes", condition, more.Code, more.Body.Len())
+		}
+	}
+
+	// A new map under the same name, and the server started again, as after
+	// geotiles: the new map has another address, the old address is gone,
+	// and so nothing a browser kept of the old map is asked about again.
+	// (With one address for both, the browser asked for a piece "if the
+	// file is still the one of this date", and got the whole new file.)
+	newer := append([]byte("another map"), content...)
+	if err := os.WriteFile(path+".part", newer, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".part", path); err != nil {
+		t.Fatal(err)
+	}
+	replaced, err := openTiles(path, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { replaced.file.Close() })
+	if replaced.address() == tilesAt {
+		t.Fatalf("the new map has the address of the old one: %s", tilesAt)
+	}
+	restarted := siteWithTiles(t, replaced, "")
+	if !strings.Contains(request(restarted, "/style.json").Body.String(), `"pmtiles://http://example.com`+replaced.address()+`"`) {
+		t.Error("the style does not name the new map")
+	}
+	if old := request(restarted, tilesAt, "Range", "bytes=0-16383", "If-Range", piece.Header().Get("Last-Modified")); old.Code != http.StatusNotFound {
+		t.Errorf("the address of the old map after it was replaced: status %d, %d bytes", old.Code, old.Body.Len())
+	}
+	if head := request(restarted, replaced.address(), "Range", "bytes=0-10"); head.Code != http.StatusPartialContent || head.Body.String() != "another map" {
+		t.Errorf("the head of the new map: status %d, %q", head.Code, head.Body.String())
+	}
+	// The old server, still running, keeps serving the map it opened.
+	if still := request(offline, tilesAt, "Range", "bytes=1000-1999"); still.Code != http.StatusPartialContent || !bytes.Equal(still.Body.Bytes(), content[1000:2000]) {
+		t.Errorf("the old map from the server that opened it: status %d", still.Code)
+	}
+	// An address that names no file at all.
+	for _, address := range []string{"/tiles/map.pmtiles", "/tiles/0-0/map.pmtiles", "/tiles/" + replaced.version + "/other.pmtiles"} {
+		if got := request(restarted, address); got.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d, want 404", address, got.Code)
+		}
+	}
+
+	// openTiles: a file named on purpose must exist; the default one may not.
+	if _, err := openTiles(filepath.Join(t.TempDir(), "nothing.pmtiles"), ""); err == nil {
+		t.Error("a file of tiles that does not exist was accepted")
+	}
+	if found, err := openTiles("", t.TempDir()); found != nil || err != nil {
+		t.Errorf("a data folder without map.pmtiles: %v, %v", found, err)
+	}
+	if found, err := openTiles("", filepath.Dir(path)); err != nil || found == nil || found.size != int64(len(newer)) || found.version != replaced.version {
+		t.Errorf("a data folder with map.pmtiles: %+v, %v", found, err)
+	} else {
+		found.file.Close()
+	}
+}
+
+func TestOnlineTiles(t *testing.T) {
+	for _, good := range []string{
+		"",
+		"https://api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt?key=abc",
+		"http://localhost:9000/{z}/{x}/{y}.pbf",
+		"https://tiles.example/{y}/{x}/{z}",
+	} {
+		if got, err := onlineTiles(good); err != nil || got != good {
+			t.Errorf("%q: %q, %v", good, got, err)
+		}
+	}
+	for _, bad := range []string{
+		"api.protomaps.com/tiles/v4/{z}/{x}/{y}.mvt",
+		"ftp://tiles.example/{z}/{x}/{y}.mvt",
+		"https:///{z}/{x}/{y}.mvt",
+		"https://tiles.example/v4/tiles.json",
+		"https://tiles.example/{z}/{x}.mvt",
+		"https://tiles.example/{z}/{x}/{y}/{y}.mvt",
+		"https://tiles.example/{Z}/{X}/{Y}.mvt",
+		"minha-chave",
+	} {
+		if got, err := onlineTiles(bad); err == nil || got != "" {
+			t.Errorf("%q should be refused: %q", bad, got)
+		}
+	}
+}

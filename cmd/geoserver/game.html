@@ -1,0 +1,1788 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dirigir pelo mapa, por Helmut Kemper</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/site-fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<link href="/assets/maplibre-gl.css" rel="stylesheet">
+<script src="/assets/maplibre-gl.js"></script>
+<script src="/assets/pmtiles.js"></script>
+<style>
+  /* The colours and the typeface of the page come from the stylesheet of the
+     site. The picture of the road has colours of its own, set in the script
+     that paints it: the end of an afternoon, with the sun in the west. */
+  /* The picture and the buttons under it are as wide as the column, or as
+     the height of the window leaves room for. */
+  .drive { padding: 1.2rem var(--side) 2.5rem; --wide: min(100%, calc((100dvh - 10.8rem) * 16 / 9)); }
+  .stage {
+    position: relative; margin: 0 auto; overflow: hidden; border-radius: 4px; background: #1d1b3a;
+    width: var(--wide); min-width: min(100%, 18rem); aspect-ratio: 16 / 9;
+    /* A finger held on the picture is the accelerator: it selects nothing,
+       opens no menu and does not move the page. */
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  /* The picture is painted small, 400 by 225, and shown with every one of its
+     points as a square: the look of the machines this kind of game is from. */
+  .stage canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+
+  /* What is written over the picture. At the top, one thing under the
+     other and clear of the map: the street the car is on, the warning, the
+     ways out of the next crossing, and what the game has to say. */
+  .over { position: absolute; margin: 0; color: #fff7ea; text-shadow: 0 1px 2px rgba(20, 16, 40, 0.8); pointer-events: none; }
+  .top { left: 4%; top: 5%; width: 68%; display: flex; flex-direction: column; align-items: flex-start; gap: 0.5em; }
+  .top p { margin: 0; }
+  .top [hidden] { display: none; }
+  .street { font-weight: 700; font-stretch: 112%; font-size: clamp(0.95rem, 2.5vw, 1.55rem); line-height: 1.15; border-radius: 2px; }
+  /* The car has just come onto another street: its name is lit for a moment. */
+  .street.changed { animation: arrived 2s ease-out; }
+  @keyframes arrived {
+    from, 35% { background: #fff7ea; box-shadow: 0 0 0 0.25em #fff7ea; color: #0d4630; text-shadow: none; }
+    to { background: transparent; box-shadow: 0 0 0 0.25em transparent; color: #fff7ea; }
+  }
+  @media (prefers-reduced-motion: reduce) { .street.changed { animation: none; } }
+  .wrong-way { padding: 0.12em 0.55em; border-radius: 2px; background: #ffcf4a; color: #2a2206; text-shadow: none; font-weight: 700; font-size: clamp(0.8rem, 1.7vw, 1.05rem); }
+  .say { max-width: 92%; padding: 0.5em 0.8em; border-radius: 3px; background: rgba(24, 20, 48, 0.78); text-shadow: none; font-size: clamp(0.8rem, 1.8vw, 1.05rem); line-height: 1.35; }
+  .speed { left: 4%; bottom: 5%; font-size: clamp(0.8rem, 1.6vw, 1rem); }
+  .speed .figure { font-size: clamp(1.7rem, 5.2vw, 3.2rem); line-height: 1; font-weight: 700; margin-right: 0.12em; }
+
+  /* The ways out of the next crossing: a plate each, in the green of the
+     signs of a road, from the leftmost to the rightmost. The one the car
+     will take is the light one. */
+  .signs { max-width: 100%; font-size: clamp(0.66rem, 1.5vw, 0.95rem); line-height: 1.2; }
+  .signs .ahead { display: block; margin-bottom: 0.3em; }
+  .signs ol { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.35em; }
+  .signs li {
+    display: flex; align-items: center; gap: 0.35em; max-width: 100%; padding: 0.2em 0.55em 0.2em 0.4em; border-radius: 3px;
+    border: 1.5px solid rgba(255, 255, 255, 0.8); background: rgba(17, 92, 64, 0.92); color: #fff; text-shadow: none; font-weight: 600;
+  }
+  .signs li[aria-current] { background: #fff7ea; border-color: #fff7ea; color: #0d4630; }
+  .signs.late li:not([aria-current]) { opacity: 0.4; }
+  .signs li svg { flex: none; width: 1.05em; height: 1.05em; fill: currentColor; }
+  .signs li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 13em; }
+  .signs li .against { flex: none; padding: 0 0.35em; border-radius: 2px; background: #ffcf4a; color: #2a2206; font-size: 0.85em; font-weight: 700; }
+
+  /* The map: a square in the corner, with the car in the middle of it. A
+     click on it opens it to the size of the picture, to take the game to
+     another place: it can then be moved, with a pin in the middle of it and
+     two buttons at the bottom. */
+  .mini {
+    position: absolute; right: 2.5%; top: 4.5%; width: clamp(5.5rem, 23%, 13.5rem); aspect-ratio: 1;
+    border: 2px solid #fff7ea; border-radius: 3px; overflow: hidden; box-shadow: 0 2px 10px rgba(20, 16, 40, 0.45); background: #e8eceb;
+  }
+  .mini.big { right: 0; top: 0; width: 100%; height: 100%; aspect-ratio: auto; border: 0; border-radius: 0; box-shadow: none; z-index: 2; }
+  .mini #mini { width: 100%; height: 100%; font-family: var(--text); }
+  .mini:not(.big) #mini { cursor: pointer; }
+  .mini:not(.big) .maplibregl-ctrl-top-left { display: none; }
+  .mini .maplibregl-ctrl-attrib { font-size: 10px; }
+  .mini .grow {
+    position: absolute; left: 4px; top: 4px; width: 1.65rem; height: 1.65rem; padding: 0; display: grid; place-items: center;
+    border: 0; border-radius: 3px; background: #fff7ea; color: var(--ink); box-shadow: 0 1px 4px rgba(20, 16, 40, 0.4); cursor: pointer;
+  }
+  .mini .grow svg { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .mini.big .grow { display: none; }
+  .choose { position: absolute; inset: 0; pointer-events: none; }
+  .choose[hidden] { display: none; }
+  .choose .hint {
+    position: absolute; left: 50%; top: 4%; transform: translateX(-50%); width: max-content; max-width: 76%; margin: 0; padding: 0.5em 0.9em; border-radius: 3px;
+    background: rgba(24, 20, 48, 0.86); color: #fff7ea; text-align: center; font-size: clamp(0.8rem, 1.8vw, 1.05rem); line-height: 1.35;
+  }
+  /* The pin: its tip is the middle of the map. */
+  .choose .pin { position: absolute; left: 50%; top: 50%; width: 2rem; height: 2.6rem; transform: translate(-50%, -100%); filter: drop-shadow(0 2px 2px rgba(20, 16, 40, 0.45)); }
+  .choose .pin svg { display: block; width: 100%; height: 100%; }
+  .choose .row { position: absolute; left: 50%; bottom: 5%; transform: translateX(-50%); display: flex; gap: 0.5rem; pointer-events: auto; }
+  .choose button {
+    min-height: 2.8rem; padding: 0.4rem 1.2rem; border: 0; border-radius: 3px; background: var(--ink); color: var(--paper);
+    font: inherit; font-size: 0.95rem; font-weight: 600; font-stretch: 108%; white-space: nowrap; cursor: pointer; box-shadow: 0 2px 8px rgba(20, 16, 40, 0.35);
+  }
+  .choose button.go { background: var(--tide); color: #fff; }
+  .choose button:disabled { opacity: 0.6; cursor: default; }
+  /* The car on the map: an arrow that points where it is going. */
+  /* The map turns with the car, and this is where the north went. */
+  .mini .north {
+    position: absolute; right: 4px; top: 4px; width: 1.35rem; height: 1.35rem; border-radius: 50%;
+    background: rgba(255, 247, 234, 0.9); box-shadow: 0 1px 3px rgba(20, 16, 40, 0.35); pointer-events: none;
+  }
+  .mini .north svg { display: block; width: 100%; height: 100%; }
+  .mini .north .to { fill: #c8321e; }
+  .mini .north .from { fill: #8d8794; }
+  .mini.big .north { display: none; }
+  .arrow { width: 22px; height: 22px; }
+  .arrow svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  .arrow path { fill: #c8321e; stroke: #fff; stroke-width: 1.6; stroke-linejoin: round; paint-order: stroke; }
+
+  /* Under the picture, the same controls as buttons: for a finger, or for
+     whoever would rather not use the keys. */
+  .controls { display: grid; grid-template-columns: 1fr 1.5fr 1fr; gap: 0.5rem; width: var(--wide); min-width: min(100%, 18rem); margin: 0.6rem auto 0; }
+  .controls button {
+    display: flex; align-items: center; justify-content: center; gap: 0.5em; min-height: 3rem; padding: 0.4rem 0.6rem; border: 0; border-radius: 3px;
+    background: var(--ink); color: var(--paper); font: inherit; font-size: 0.95rem; font-weight: 600; font-stretch: 108%; cursor: pointer;
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  .controls button:hover, .controls button.down { background: var(--tide); color: #fff; }
+  .controls svg { flex: none; width: 0.9em; height: 0.9em; fill: currentColor; }
+
+  .notes { max-width: var(--measure); margin: 1.4rem auto 0; }
+  .notes h1 { margin: 0 0 0.3rem; font-size: 1.55rem; line-height: 1.2; font-weight: 700; font-stretch: 114%; letter-spacing: -0.012em; }
+  .notes p { margin: 0.5rem 0; }
+  .notes .soft { color: var(--soft); font-size: 0.92rem; }
+  .notes code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9em; }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <a class="name" href="/">Helmut Kemper</a>
+  <nav aria-label="Site">
+    <a href="/#demonstracoes">Demonstrações</a>
+    <a href="/jogo/" aria-current="page">Dirigir pelo mapa</a>
+  </nav>
+</header>
+<main class="drive">
+  <div class="stage" id="stage">
+    <canvas id="view" width="400" height="225" role="img" aria-label="A rua vista de trás do carro, desenhada a partir do mapa."></canvas>
+    <div class="over top">
+      <p class="street" id="street"></p>
+      <p class="wrong-way" id="wrong-way" hidden>Contramão</p>
+      <div class="signs" id="signs" hidden>
+        <span class="ahead" id="ahead"></span>
+        <ol id="ways" aria-label="Saídas do próximo cruzamento, da esquerda para a direita"></ol>
+      </div>
+      <p class="say" id="say" role="status">Procurando as ruas em volta…</p>
+    </div>
+    <p class="over speed"><span class="figure" id="speed">0</span>km/h</p>
+    <div class="mini" id="mini-box">
+      <div id="mini" aria-label="O mapa em volta do carro, virado para onde o carro vai"></div>
+      <span class="north" id="north" aria-hidden="true"><svg viewBox="0 0 20 20"><path class="to" d="M10 2.5 L13.2 10 L6.8 10 Z"/><path class="from" d="M10 17.5 L13.2 10 L6.8 10 Z"/></svg></span>
+      <button type="button" class="grow" id="map-open" aria-label="Abrir o mapa para mudar de lugar"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2H14v4.5M14 2 9 7M6.5 14H2V9.5M2 14l5-5"/></svg></button>
+      <div class="choose" id="choose" hidden>
+        <p class="hint" id="choose-say" role="status"></p>
+        <span class="pin" aria-hidden="true"><svg viewBox="0 0 32 42"><path d="M16 41C16 41 3 25.5 3 15a13 13 0 0 1 26 0c0 10.500-13 26-13 26Z" fill="#c8321e" stroke="#fff" stroke-width="2"/><circle cx="16" cy="15" r="5" fill="#fff"/></svg></span>
+        <div class="row">
+          <button type="button" class="go" id="map-go">Dirigir aqui</button>
+          <button type="button" id="map-back">Voltar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="controls">
+    <button type="button" id="steer-left" aria-label="Uma saída mais à esquerda no próximo cruzamento"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 1.5 3.5 8l8 6.5Z"/></svg>Esquerda</button>
+    <button type="button" id="gas">Acelerar</button>
+    <button type="button" id="steer-right" aria-label="Uma saída mais à direita no próximo cruzamento">Direita<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 1.5 12.5 8l-8 6.5Z"/></svg></button>
+  </div>
+  <div class="notes">
+    <h1>Dirigir pelo mapa</h1>
+    <p>Segure a barra de espaço para acelerar e solte para frear. As setas para a esquerda e para a direita escolhem a saída do cruzamento que está nas placas, e a seta para cima desfaz a escolha. A luz do carro pisca para o lado em que ele vai virar. Nas curvas fechadas o carro reduz para uns 25 km/h, e placas amarelas com uma seta ficam do lado de fora da curva. Perto demais do cruzamento não dá mais para escolher: as outras placas ficam apagadas. Em tela de toque, use os botões embaixo da imagem, ou segure o dedo sobre ela para acelerar.</p>
+    <p>A pista é montada com as ruas do mapa. Enquanto o carro anda, a página pede a <code>GET /v1/roads/nearby</code> as ruas em volta dele e emenda as que se encontram. A posição no mapa é a do carro na rua; as curvas da pista são um desenho livre do traçado. As placas mostram as saídas do próximo cruzamento, com o nome de cada rua. Sem escolha, o carro segue em frente, e em rua sem saída faz o retorno. No mapa do canto, as ruas por onde o carro pode andar têm uma cor um pouco diferente das outras. Esse mapa gira com o carro: o caminho do carro fica para cima, e a agulha no canto mostra o norte.</p>
+    <p>As construções ao lado da pista são as do mapa, pedidas a <code>GET /v1/buildings/nearby</code>. O contorno de cada uma é o que o mapa desenha. A altura é a que o mapa diz; quando ele não diz, que é o caso da maioria, o jogo escolhe uma pelo tipo e pelo tamanho da construção. As cores são do jogo.</p>
+    <p>Para mudar de lugar, clique no mapa do canto. Ele abre no tamanho da imagem, com o norte para cima, e o jogo espera: leve o alfinete até onde quer ir e escolha Dirigir aqui. O carro começa na rua mais próxima do alfinete.</p>
+    <p class="soft">O jogo está em desenvolvimento. Falta o joystick. Dados do mapa © colaboradores do OpenStreetMap.</p>
+  </div>
+</main>
+<script>
+'use strict';
+
+// world:start
+// The world of the game: the streets of an answer of /v1/roads/nearby joined
+// into a net, and a car that goes along them. Nothing here touches the page,
+// so that it can be tried apart from it.
+//
+// Positions are in metres on a flat sheet laid at the point the game starts
+// from: x to the east, y to the north. A heading is the angle of a direction
+// on that sheet, from the east and to the left.
+const World = (() => {
+  const EARTH = 6371008.8, RAD = Math.PI / 180;
+  const WRONG_WAY = 0.5; // added to the turn into a street against its direction, in radians: the car prefers the other streets, and takes this one when they turn much more
+  const SIDE = 0.35;     // a street that leaves at more than this angle, and less than BEHIND, is seen at the side of the road
+  const BEHIND = 2.6;
+  const RING = 250;      // a road that goes around in up to so many metres is crossed as a roundabout is
+  const REMEMBERED = 24; // the crossings the car remembers the way it took at
+  const ROUND = 12;      // a corner is drawn as a bend that starts so many metres before it and ends as many after
+  const KEPT = 60;       // metres of the way already driven that are kept
+
+  // turn is the angle from one heading to another, more than -π and up to π:
+  // positive to the left. Straight back is a turn to the left, also when the
+  // sums leave it a hair short of half a turn to the right.
+  function turn(to, from) {
+    let angle = (to - from) % (2 * Math.PI);
+    if (angle > Math.PI + 1e-9) angle -= 2 * Math.PI;
+    if (angle <= -Math.PI + 1e-9) angle += 2 * Math.PI;
+    return angle;
+  }
+
+  // plane is the flat sheet, laid at a point: from degrees to metres and back.
+  function plane(lat0, lon0) {
+    const north = EARTH * RAD, east = north * Math.cos(lat0 * RAD);
+    return { x: (lon) => (lon - lon0) * east, y: (lat) => (lat - lat0) * north, lat: (y) => lat0 + y / north, lon: (x) => lon0 + x / east };
+  }
+
+  // Half the width a road is drawn with, in metres, by its kind: the map
+  // does not say how wide a street is. A road for one direction only is most
+  // often one side of an avenue, and is drawn narrower.
+  const HALF = { motorway: 7, trunk: 6.5, primary: 6, secondary: 5, tertiary: 4.2, unclassified: 3.4, residential: 3.4, living_street: 3, service: 2.6 };
+  const halfWidth = (kind, direction) => { const half = HALF[kind] || 3.4; return direction === 'both' ? half : Math.max(2.6, half * 0.8); };
+
+  // join makes the net of an answer: its roads, and for each position the
+  // roads that have a point there. Two roads meet where they have a point at
+  // the same position, anywhere along their lines. centre and radius are
+  // those of the question: within that circle every road is in the answer.
+  function join(sheet, items, centre, radius) {
+    const net = { roads: new Map(), nodes: new Map(), cx: sheet.x(centre.lon), cy: sheet.y(centre.lat), radius };
+    for (const item of items) {
+      const from = item.road;
+      if (net.roads.has(from.id)) continue;
+      const keys = [], x = [], y = [];
+      for (const [lon, lat] of from.line) {
+        const key = lon + ',' + lat;
+        if (keys[keys.length - 1] === key) continue; // the same point twice in a row is one point
+        keys.push(key);
+        x.push(sheet.x(lon));
+        y.push(sheet.y(lat));
+      }
+      if (keys.length < 2) continue;
+      let length = 0;
+      for (let i = 1; i < keys.length; i++) length += Math.hypot(x[i] - x[i - 1], y[i] - y[i - 1]);
+      const road = { id: from.id, name: from.name, kind: from.kind, direction: from.direction, keys, x, y, n: keys.length, length,
+        closed: keys.length > 2 && keys[0] === keys[keys.length - 1], half: halfWidth(from.kind, from.direction) };
+      net.roads.set(road.id, road);
+      keys.forEach((key, index) => {
+        const there = net.nodes.get(key);
+        if (there) there.push({ road, index }); else net.nodes.set(key, [{ road, index }]);
+      });
+    }
+    return net;
+  }
+
+  // A point of a road is known when it is inside the circle of the question:
+  // every road that passes there is in the net.
+  const known = (net, road, index) => Math.hypot(road.x[index] - net.cx, road.y[index] - net.cy) <= net.radius - 1;
+  const heading = (road, i, j) => Math.atan2(road.y[j] - road.y[i], road.x[j] - road.x[i]);
+  const span = (road, i, j) => Math.hypot(road.x[j] - road.x[i], road.y[j] - road.y[i]);
+  // legal says whether a car may go from point i of a road to point j, next to it.
+  const legal = (road, i, j) => road.direction === 'both' || (road.direction === 'forward') === (j > i);
+
+  // exits lists the ways out of a position: from each point a road has
+  // there, to the point before it and to the point after it.
+  function exits(net, key) {
+    const all = [];
+    for (const { road, index } of net.nodes.get(key) || []) {
+      for (const j of [index + 1, index - 1]) {
+        if (j >= 0 && j < road.n) all.push({ road, i: index, j, heading: heading(road, index, j), legal: legal(road, index, j) });
+      }
+    }
+    return all;
+  }
+
+  // onward is the piece of a road after the piece from i to j, in the same
+  // direction: none at the end of a road, and on a road that goes around,
+  // the first piece again.
+  function onward(road, i, j) {
+    const step = j - i;
+    if (j + step >= 0 && j + step < road.n) return { i: j, j: j + step };
+    if (!road.closed) return null;
+    return step > 0 ? { i: 0, j: 1 } : { i: road.n - 1, j: road.n - 2 };
+  }
+
+  // across lists the ways out of a roundabout for a car that comes to it:
+  // those it has right where it comes in (others), and then those along one
+  // turn around the ring, starting with first, the piece of the ring the
+  // car would take. The last ones are back where it came in: the way it
+  // came by, to go back. A way out along the ring comes with index, the
+  // point of the ring to leave at. wait says the ring is not all known yet.
+  function across(net, first, others) {
+    const ring = first.road, entry = ring.keys[first.i];
+    const ways = others.map((exit) => ({ exit }));
+    const atEntry = new Set(others.map((exit) => exit.road.id + ':' + exit.i + ':' + exit.j));
+    let piece = { i: first.i, j: first.j };
+    for (let count = 0; piece && count <= ring.n; count++) {
+      if (!known(net, ring, piece.j)) return { wait: true };
+      const back = ring.keys[piece.j] === entry;
+      for (const exit of exits(net, ring.keys[piece.j])) {
+        if (exit.road !== ring && !(back && atEntry.has(exit.road.id + ':' + exit.i + ':' + exit.j))) ways.push({ exit, index: piece.j });
+      }
+      if (back) break;
+      piece = onward(ring, piece.i, piece.j);
+    }
+    return { ways };
+  }
+
+  // next says where a car goes on to when it reaches point j of its road,
+  // coming from point i: the piece of road it takes from there. It goes
+  // straight on: of the ways out, the one that turns least, and of two that
+  // turn as much, the one to the right. Where there is none but the way it
+  // came by, it turns around. A crossing it comes back to is left by another
+  // way than the last time, so that it does not go around forever. At a
+  // roundabout the ways out are those of the ring: the car takes the one
+  // that points nearest to where it was pointing as it came, and goes around
+  // to it. Nothing is the answer where the roads are not all known yet.
+  //
+  // wish is what whoever drives asked for at this crossing: with the ways
+  // out in order from the leftmost to the rightmost, so many to the left
+  // (less than zero) or to the right (more) of the one the car would take.
+  // Where there is none on that side the car goes as it would.
+  //
+  // What comes back is the state of the car on that piece: the road, the two
+  // points, what it has to remember (goal, seen), and what there is to show:
+  // the widths of the other streets that leave from the point it passed, to
+  // the left and to the right of the way it takes, whether it goes against
+  // the direction and, where
+  // there was more than one way out, the list of them (menu, from the
+  // leftmost: the name of each street, the angle it leaves at and whether it
+  // is against the direction), which one is taken (picked), which one would
+  // be with no wish (straight), whether it is a roundabout (round), and
+  // whether the wish made a difference (used).
+  function next(net, at, wish) {
+    const road = at.road;
+    if (!known(net, road, at.j)) return null;
+    const key = road.keys[at.j], coming = heading(road, at.i, at.j);
+    const all = exits(net, key);
+    const isBack = (exit) => exit.road === road && exit.i === at.j && exit.j === at.i;
+    const options = all.filter((exit) => !isBack(exit));
+    const cost = (exit) => Math.abs(turn(exit.heading, coming)) + (exit.legal ? 0 : WRONG_WAY);
+    const sign = (exit) => exit.road.id + ':' + exit.i + ':' + exit.j;
+    const byName = (a, b) => a.road.id < b.road.id ? -1 : a.road.id > b.road.id ? 1 : a.j - b.j; // so that the order is always the same
+    let chosen = null, goal = null, seen = at.seen, menu = null, picked = 0, straight = 0, round = false, used = false;
+
+    if (!options.length) {
+      chosen = all.find(isBack); // a dead end: back by the way it came
+    } else if (at.goal && at.goal.ring === road.id) {
+      // On a roundabout, with the way out already chosen.
+      if (at.goal.index === at.j) {
+        chosen = options.find((exit) => exit.road.id === at.goal.road && exit.i === at.goal.i && exit.j === at.goal.j);
+      } else {
+        const on = onward(road, at.i, at.j);
+        chosen = on && options.find((exit) => exit.road === road && exit.i === on.i && exit.j === on.j);
+        if (chosen) goal = at.goal;
+      }
+    }
+    if (!chosen) {
+      // Where the car would go: of two ways that turn as much, the one to the right.
+      const ranked = [...options].sort((a, b) => cost(a) - cost(b) || turn(a.heading, coming) - turn(b.heading, coming) || byName(a, b));
+      const taken = seen.filter((one) => one.key === key).map((one) => one.exit);
+      let first = ranked.find((exit) => !taken.includes(sign(exit)));
+      if (!first) {
+        first = ranked[0]; // every way was tried: from the first again
+        seen = seen.filter((one) => one.key !== key);
+      }
+      // The ways out there are to choose from. At a roundabout they are the
+      // ways out of the ring, not its two directions.
+      const ring = first.road !== road && first.road.closed && first.road.length <= RING ? first.road : null;
+      let ways = options.map((exit) => ({ exit })), usual = ways.find((way) => way.exit === first);
+      if (ring) {
+        const through = across(net, first, options.filter((exit) => exit.road !== ring));
+        if (through.wait) return null;
+        ways = through.ways;
+        usual = null;
+        for (const way of ways) if (!usual || cost(way.exit) < cost(usual.exit)) usual = way;
+      }
+      const angle = (way) => turn(way.exit.heading, coming);
+      ways.sort((a, b) => angle(b) - angle(a) || byName(a.exit, b.exit)); // from the leftmost to the rightmost
+      let way = usual;
+      if (way && wish) {
+        const wanted = ways[Math.max(0, Math.min(ways.length - 1, ways.indexOf(usual) + wish))];
+        if (wanted !== usual) { way = wanted; used = true; }
+      }
+      if (ways.length > 1) {
+        menu = ways.map((one) => ({ name: one.exit.road.name, turn: angle(one), wrong: !one.exit.legal }));
+        picked = ways.indexOf(way);
+        straight = ways.indexOf(usual);
+        round = Boolean(ring);
+      }
+      if (!ring) chosen = way.exit;
+      else if (!way) chosen = first;                        // a ring with no way out: around it
+      else if (way.index === undefined) chosen = way.exit;  // out right where it comes in
+      else {
+        chosen = first;
+        goal = { ring: ring.id, index: way.index, road: way.exit.road.id, i: way.exit.i, j: way.exit.j };
+      }
+      if (options.length > 1) seen = [...seen, { key, exit: sign(chosen) }].slice(-REMEMBERED);
+    }
+
+    // The other streets that leave from here, by the side of the way the
+    // car takes that they are on. Where the car turns left, the street that
+    // goes straight on is at its right.
+    let left = 0, right = 0;
+    const going = turn(chosen.heading, coming);
+    for (const exit of all) {
+      if (exit === chosen || isBack(exit)) continue;
+      const angle = turn(exit.heading, coming);
+      if (angle - going > SIDE && angle < BEHIND) left = Math.max(left, exit.road.half);
+      if (going - angle > SIDE && angle > -BEHIND) right = Math.max(right, exit.road.half);
+    }
+    return { road: chosen.road, i: chosen.i, j: chosen.j, goal, seen, left, right, wrong: !chosen.legal, menu, picked, straight, round, used };
+  }
+
+  // place puts a car on a road, at the point of it nearest to a position,
+  // pointing the way cars go there: the piece it is on, and how far along it.
+  function place(net, sheet, id, lat, lon) {
+    const road = net.roads.get(id);
+    if (!road) return null;
+    const px = sheet.x(lon), py = sheet.y(lat);
+    let best = null;
+    for (let i = 0; i + 1 < road.n; i++) {
+      const dx = road.x[i + 1] - road.x[i], dy = road.y[i + 1] - road.y[i], length = Math.hypot(dx, dy);
+      const part = Math.max(0, Math.min(1, ((px - road.x[i]) * dx + (py - road.y[i]) * dy) / (length * length)));
+      const far = Math.hypot(road.x[i] + part * dx - px, road.y[i] + part * dy - py);
+      if (!best || far < best.far) best = { far, i, part, length };
+    }
+    return road.direction === 'backward' ? { road, i: best.i + 1, j: best.i, along: (1 - best.part) * best.length }
+      : { road, i: best.i, j: best.i + 1, along: best.part * best.length };
+  }
+
+  // car is a car on the net, placed as place says. Its way is a list of
+  // points: path, from the point behind it to as far ahead as was asked and
+  // is known, each with the state of the car on the piece that leaves it;
+  // and trail, the points it has passed. Each point has s, the metres the
+  // car has driven when it is there; odo is where the car is now.
+  //
+  // wish is what whoever drives asked for with steer, and target where the
+  // crossing it was asked for is, in metres driven; turned is the turn the
+  // car has just made, for its light.
+  function car(net, placed) {
+    const road = placed.road, back = heading(road, placed.j, placed.i);
+    return {
+      net, odo: placed.along, end: 0, blocked: false, wish: 0, target: null, turned: null,
+      path: [{ s: 0, x: road.x[placed.i], y: road.y[placed.i], left: 0, right: 0,
+        state: { road, i: placed.i, j: placed.j, goal: null, seen: [], left: 0, right: 0, wrong: !legal(road, placed.i, placed.j), menu: null, picked: 0, straight: 0, round: false, used: false } }],
+      // Before the start, as if it had come straight.
+      trail: [{ s: -KEPT, x: road.x[placed.i] + KEPT * Math.cos(back), y: road.y[placed.i] + KEPT * Math.sin(back), left: 0, right: 0, half: road.half }],
+
+      // extend makes the path reach so many metres ahead of the car, or as
+      // far as the roads are known: blocked says it stopped short, and end is
+      // how far the car can go, in metres driven.
+      extend(reach) {
+        this.reach = reach;
+        this.blocked = false;
+        while (this.path.length < 4000) {
+          const last = this.path[this.path.length - 1], state = last.state;
+          this.end = last.s + span(state.road, state.i, state.j);
+          if (this.end >= this.odo + reach) return;
+          // The wish counts at the crossing it was made for, and nowhere else.
+          const here = this.target !== null && Math.abs(this.end - this.target) < 0.01 ? this.wish : 0;
+          const following = next(this.net, state, here);
+          if (!following) break;
+          if (here && !following.used) { this.wish = 0; this.target = null; } // what was asked for is no longer there
+          this.path.push({ s: this.end, x: state.road.x[state.j], y: state.road.y[state.j], left: following.left, right: following.right, state: following });
+        }
+        this.blocked = true;
+      },
+
+      // move takes the car so many metres on, and no further than the path
+      // goes. It returns how far it went.
+      move(meters) {
+        const before = this.odo;
+        this.odo = Math.min(this.odo + Math.max(0, meters), this.end);
+        while (this.path.length > 1 && this.odo >= this.path[1].s) {
+          const passed = this.path.shift();
+          this.trail.push({ s: passed.s, x: passed.x, y: passed.y, left: passed.left, right: passed.right, half: passed.state.road.half });
+          // At a crossing where the car turns, its light goes on blinking
+          // until the bend is over.
+          const taken = this.path[0].state, side = taken.menu ? sideOf(taken.menu[taken.picked].turn) : 0;
+          if (side) this.turned = { side, until: this.path[0].s + ROUND };
+        }
+        while (this.trail.length > 1 && this.trail[1].s < this.odo - KEPT) this.trail.shift();
+        // Past the crossing the wish was for, there is no wish.
+        if (this.target !== null && this.odo >= this.target) { this.wish = 0; this.target = null; }
+        return this.odo - before;
+      },
+
+      // steer changes the way out the car takes at the next crossing that
+      // has more than one: one further to the left (-1), one further to the
+      // right (1), or the one the car would take by itself (0). It says
+      // whether anything changed, and then the way ahead from that crossing
+      // on is found again. Nothing changes where there is no such crossing
+      // in what is known of the way, where there is no way out further on
+      // that side, and when the crossing is nearer than lock metres: the car
+      // is already turning into it. What is asked for is for that crossing
+      // (target is where it is, wish how many ways out from the one the car
+      // would take): it never waits for one further on.
+      steer(delta, lock) {
+        const sign = this.sign();
+        if (!sign || sign.meters <= lock) return false;
+        const wanted = delta ? Math.max(0, Math.min(sign.ways.length - 1, sign.picked + delta)) : sign.straight;
+        if (wanted === sign.picked) return false;
+        let keep = 1;
+        while (!this.path[keep].state.menu) keep++;
+        this.wish = wanted - sign.straight;
+        this.target = this.wish ? this.path[keep].s : null;
+        this.path.length = keep;
+        this.extend(this.reach);
+        return true;
+      },
+
+      // signal says which light of the car blinks: -1 the left one, 1 the
+      // right one, 0 none. It is that of the side the car turns to at the
+      // next crossing that has more than one way out, from the moment whoever
+      // drives chooses that way out and, when the car takes it by itself,
+      // from SIGNAL_FROM metres before the crossing. Past a crossing where
+      // the car turned, it goes on until the bend is over. A way out that
+      // leaves within SIGNAL_TURN of straight ahead needs no light.
+      signal() {
+        if (this.turned && this.odo < this.turned.until) return this.turned.side;
+        const sign = this.sign();
+        if (!sign || (sign.picked === sign.straight && sign.meters > SIGNAL_FROM)) return 0;
+        return sideOf(sign.ways[sign.picked].turn);
+      },
+
+      // sign says what there is to choose at the next crossing ahead that
+      // has more than one way out: how far it is, the ways out from the
+      // leftmost to the rightmost, the one the car will take, the one it
+      // would take with no wish, and whether it is a roundabout.
+      sign() {
+        for (let index = 1; index < this.path.length; index++) {
+          const state = this.path[index].state;
+          if (state.menu) return { meters: this.path[index].s - this.odo, ways: state.menu, picked: state.picked, straight: state.straight, round: state.round };
+        }
+        return null;
+      },
+
+      // use gives the car another net, of another answer. The car stays
+      // where it is, and so does its way ahead, now on the roads of that
+      // net: what was known of a crossing is the same in every answer that
+      // has it inside its circle. A road that is not in the net ends the
+      // way there, to be found again with extend. It says no when the road
+      // the car is on is not in the net.
+      use(other) {
+        const bound = [];
+        for (const point of this.path) {
+          const same = other.roads.get(point.state.road.id);
+          if (!same || same.n !== point.state.road.n) break;
+          bound.push({ ...point, state: { ...point.state, road: same } });
+        }
+        if (!bound.length) return false;
+        this.net = other;
+        this.path = bound;
+        return true;
+      },
+
+      // where says where the car is: its position, the road it is on, and
+      // whether it goes against the direction of that road.
+      where() {
+        const from = this.path[0], state = from.state, road = state.road;
+        const part = Math.min(1, Math.max(0, (this.odo - from.s) / span(road, state.i, state.j)));
+        return { x: road.x[state.i] + part * (road.x[state.j] - road.x[state.i]), y: road.y[state.i] + part * (road.y[state.j] - road.y[state.i]), road, wrong: state.wrong };
+      },
+
+      // stretch says what the road is like where the car has driven s
+      // metres: the state of the piece that is there.
+      stretch(s) {
+        let index = 0;
+        while (index + 1 < this.path.length && this.path[index + 1].s <= s) index++;
+        return this.path[index].state;
+      },
+
+      // course is the way of the car as a line on the sheet: the points it
+      // has passed that are kept, those ahead and where the way ends, each
+      // with the metres driven there and half the width of the road that
+      // goes on from it.
+      course() {
+        const last = this.path[this.path.length - 1].state;
+        return [...this.trail.map((point) => ({ s: point.s, x: point.x, y: point.y, half: point.half })),
+          ...this.path.map((point) => ({ s: point.s, x: point.x, y: point.y, half: point.state.road.half })),
+          { s: this.end, x: last.road.x[last.j], y: last.road.y[last.j], half: last.road.half }];
+      },
+
+      // bends returns the heading of the way of the car as a function of the
+      // metres driven, with every corner rounded: the heading at a point is
+      // the mean of the headings from ROUND metres before it to ROUND metres
+      // after. The answer keeps turning in the direction the way turns, and
+      // is not brought back to between -π and π.
+      bends() {
+        const last = this.path[this.path.length - 1].state;
+        const points = [...this.trail, ...this.path, { s: this.end, x: last.road.x[last.j], y: last.road.y[last.j] }];
+        // For each piece: where it starts, its heading, and the sum of
+        // heading times metres up to its start.
+        const starts = [], headings = [], sums = [];
+        let sum = 0, before = 0;
+        for (let i = 0; i + 1 < points.length; i++) {
+          const raw = Math.atan2(points[i + 1].y - points[i].y, points[i + 1].x - points[i].x);
+          before = i ? before + turn(raw, before) : raw;
+          starts.push(points[i].s);
+          headings.push(before);
+          sums.push(sum);
+          sum += before * (points[i + 1].s - points[i].s);
+        }
+        let piece = 0;
+        const summed = (s) => {
+          // Asked for points further and further on, most of the time.
+          if (s < starts[piece]) piece = 0;
+          while (piece + 1 < starts.length && starts[piece + 1] <= s) piece++;
+          return sums[piece] + headings[piece] * (s - starts[piece]);
+        };
+        return (s) => { const from = summed(s - ROUND); return (summed(s + ROUND) - from) / (2 * ROUND); };
+      },
+    };
+  }
+
+  // The lights that blink: from how many metres before a crossing the car
+  // says by itself that it turns there, and how far from straight ahead, in
+  // radians, a way out has to leave for that to be a turn.
+  const SIGNAL_FROM = 80, SIGNAL_TURN = 0.4;
+  const sideOf = (turn) => turn > SIGNAL_TURN ? -1 : turn < -SIGNAL_TURN ? 1 : 0; // a turn to the left is more than zero
+
+  // --- the buildings ----------------------------------------------------------
+
+  // How tall a building is drawn, in metres, and how many rows of windows it
+  // has. The map says it for few: the height it gives, or FLOOR metres for
+  // each of the floors it counts. For the others a height is chosen by the
+  // kind of the building and, within the kind, by its id: the same building
+  // is as tall every time it is drawn. Of a building the map only calls a
+  // building, the choice goes by the ground it covers. A shed, a roof or a
+  // hall has no rows of windows.
+  const FLOOR = 3;
+  const LOW = new Set(['garage', 'garages', 'shed', 'roof', 'kiosk', 'hut', 'carport', 'service', 'toilets', 'cabin']);
+  const HOME = new Set(['house', 'detached', 'semidetached_house', 'residential', 'terrace', 'bungalow']);
+  const TOWER = new Set(['apartments', 'office', 'hotel', 'commercial', 'dormitory']);
+  const HALL = new Set(['industrial', 'warehouse', 'church', 'cathedral', 'chapel', 'hangar', 'sports_hall', 'supermarket', 'retail']);
+  function tallOf(kind, levels, height, pick, ground) {
+    if (height > 0) { const tall = Math.max(2.5, Math.min(150, height)); return { tall, floors: levels > 0 ? Math.min(50, Math.max(1, Math.round(levels))) : Math.max(1, Math.round(tall / FLOOR)) }; }
+    let floors;
+    if (levels > 0) floors = Math.min(50, Math.max(1, Math.round(levels)));
+    else if (LOW.has(kind)) return { tall: FLOOR, floors: 0 };
+    else if (HALL.has(kind)) return { tall: 7 + pick % 5, floors: 0 };
+    else if (HOME.has(kind)) floors = 1 + pick % 2;
+    else if (TOWER.has(kind)) floors = 4 + pick % 9;
+    else floors = ground < 60 ? 1 : ground < 150 ? 1 + pick % 2 : ground < 600 ? 2 + pick % 4 : 3 + pick % 6;
+    return { tall: floors * FLOOR, floors };
+  }
+
+  // building is a building of an answer on the sheet: the points of its
+  // outline, once each, its middle and how far from it the outline reaches,
+  // how tall it is drawn, and how each wall is lit. The sun is in the west:
+  // a wall that faces it is lit (2), one that faces away is in the shade (0),
+  // the others are in between. tint is one of TINTS colours and glow says
+  // whether its windows are lit, both by its id. Nothing, for an outline
+  // that covers less than four square metres.
+  const TINTS = 8;
+  function building(sheet, item) {
+    const from = item.building, ring = from.area[0] || [], x = [], y = [];
+    for (let i = 0; i + 1 < ring.length; i++) {
+      const px = sheet.x(ring[i][0]), py = sheet.y(ring[i][1]);
+      if (x.length && px === x[x.length - 1] && py === y[y.length - 1]) continue; // the same point twice in a row is one point
+      x.push(px);
+      y.push(py);
+    }
+    const n = x.length, cx = sheet.x(from.at.lon), cy = sheet.y(from.at.lat);
+    let twice = 0, reach = 0;
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n;
+      twice += x[i] * y[j] - x[j] * y[i];
+      reach = Math.max(reach, Math.hypot(x[i] - cx, y[i] - cy));
+    }
+    if (n < 3 || Math.abs(twice) < 8) return null;
+    const shade = [];
+    for (let i = 0; i < n; i++) {
+      // The outside of a wall is to the right of it when the outline goes
+      // around counterclockwise, and to the left when it goes the other way.
+      const j = (i + 1) % n, out = (y[j] - y[i]) * Math.sign(twice), west = -out / (Math.hypot(x[j] - x[i], y[j] - y[i]) || 1);
+      shade.push(west > 0.35 ? 2 : west > -0.35 ? 1 : 0);
+    }
+    // A number made of the id, with its bits well stirred: ids that follow
+    // one another are of buildings side by side.
+    let pick = (Number(from.id.slice(1)) || 0) >>> 0;
+    pick = Math.imul(pick ^ (pick >>> 16), 0x45d9f3b);
+    pick = Math.imul(pick ^ (pick >>> 16), 0x45d9f3b);
+    pick = (pick ^ (pick >>> 16)) >>> 0;
+    return { id: from.id, x, y, cx, cy, reach, ...tallOf(from.kind, from.levels, from.height, pick >>> 12, Math.abs(twice) / 2), tint: pick % TINTS, glow: (pick >>> 6) % 4 === 0, shade };
+  }
+
+  // stand puts buildings beside the way of the car. course is that way, and
+  // from and to the stretch of it that counts, in metres driven. For each
+  // building near that stretch it says where each point of the outline is as
+  // the way sees it: how far along the way the nearest point of it is (s),
+  // and how far to the side of the way the point is (d): to the right, more
+  // than zero, and to the left, less.
+  //
+  // A building stands on the side its middle is on, and no point of it is
+  // nearer to the way than half the width of the road there plus clear: one
+  // that the way cuts a corner of is pushed back to that line. One whose
+  // middle is on the road itself is left out, the way goes under it or
+  // through it, and so is one with no point within far metres of the way.
+  // The points of a building are looked for on the way near where its middle
+  // is, not all along it: a way that comes back by the next street does not
+  // pull a building apart. Where two pieces of the way are as near to a
+  // point, the first one counts.
+  const AROUND = 30; // metres of the way, to each side of where the middle of a building is, where its points are looked for, plus its reach
+  function stand(course, buildings, from, to, clear, far) {
+    const pieces = [];
+    for (let i = 0; i + 1 < course.length; i++) {
+      const a = course[i], b = course[i + 1], length = Math.hypot(b.x - a.x, b.y - a.y);
+      if (length < 0.01 || b.s < from || a.s > to) continue;
+      pieces.push({ s: a.s, x: a.x, y: a.y, ux: (b.x - a.x) / length, uy: (b.y - a.y) / length, length, half: a.half });
+    }
+    const lay = (x, y, low, high) => {
+      let found = null, least = Infinity, where = 0;
+      for (const piece of pieces) {
+        if (piece.s + piece.length < low || piece.s > high) continue;
+        const along = Math.max(0, Math.min(piece.length, (x - piece.x) * piece.ux + (y - piece.y) * piece.uy));
+        const away = Math.hypot(x - piece.x - along * piece.ux, y - piece.y - along * piece.uy);
+        if (away < least - 1e-6) { least = away; found = piece; where = along; }
+      }
+      if (!found) return null;
+      const right = (x - found.x) * found.uy - (y - found.y) * found.ux >= 0;
+      return { s: found.s + where, d: right ? least : -least, half: found.half };
+    };
+    const standing = [];
+    for (const one of buildings) {
+      const middle = lay(one.cx, one.cy, from, to);
+      if (!middle || Math.abs(middle.d) < middle.half || Math.abs(middle.d) > far + one.reach) continue;
+      const side = middle.d > 0 ? 1 : -1, low = middle.s - one.reach - AROUND, high = middle.s + one.reach + AROUND;
+      const s = [], d = [];
+      let first = Infinity, last = -Infinity, nearest = Infinity;
+      for (let i = 0; i < one.x.length; i++) {
+        const point = lay(one.x[i], one.y[i], low, high);
+        s.push(point.s);
+        d.push(side * Math.max(point.half + clear, side * point.d));
+        first = Math.min(first, point.s);
+        last = Math.max(last, point.s);
+        nearest = Math.min(nearest, Math.abs(d[i]));
+      }
+      if (nearest > far) continue;
+      // Which way around the outline goes, as the way sees it: it says
+      // which side of each wall is the outside.
+      let twice = 0;
+      for (let i = 0; i < s.length; i++) { const j = (i + 1) % s.length; twice += s[i] * d[j] - s[j] * d[i]; }
+      standing.push({ building: one, s, d, from: first, to: last, turn: twice > 1e-6 ? 1 : twice < -1e-6 ? -1 : 0 });
+    }
+    return standing;
+  }
+
+  // walls says which walls of the buildings that stand beside the way are
+  // seen from the eye, the far ones first. The eye is at eyeS metres driven
+  // and eyeD metres to the side of the way; near and far are the stretch of
+  // the way that is drawn. A wall seen from behind is left out; one that
+  // goes beyond the stretch is cut where the stretch ends; a long one is
+  // given in parts of at most step metres along the way, so that it bends
+  // as the road does. Of each part: where its two ends are (s1, d1, s2, d2),
+  // the building it is of, and how the wall is lit. order has the parts,
+  // the farthest first. What it returns is written over by the next call,
+  // and has at most `most` parts.
+  let parts = null;
+  function walls(standing, eyeS, eyeD, near, far, step, most) {
+    if (!parts || parts.most !== most) parts = { most, count: 0, s1: new Float64Array(most), d1: new Float64Array(most), s2: new Float64Array(most), d2: new Float64Array(most),
+      depth: new Float64Array(most), shade: new Uint8Array(most), of: new Array(most), order: [] };
+    const made = parts;
+    let count = 0;
+    for (const one of standing) {
+      if (one.to < near || one.from > far) continue;
+      const n = one.s.length;
+      for (let i = 0; i < n && count < most; i++) {
+        const j = i + 1 === n ? 0 : i + 1;
+        let s1 = one.s[i], d1 = one.d[i], s2 = one.s[j], d2 = one.d[j];
+        if (Math.max(s1, s2) < near || Math.min(s1, s2) > far) continue;
+        // The outside of a wall is to its right when the outline goes
+        // around counterclockwise, as the way sees it.
+        if (((s2 - s1) * (eyeD - d1) - (d2 - d1) * (eyeS - s1)) * one.turn > -1e-9 && one.turn) continue;
+        for (const edge of [near, far]) {
+          if ((s1 - edge) * (s2 - edge) >= 0) continue; // both ends on the same side of it
+          const cut = (edge - s1) / (s2 - s1), d = d1 + cut * (d2 - d1);
+          if ((edge === near) === (s1 < edge)) { s1 = edge; d1 = d; } else { s2 = edge; d2 = d; }
+        }
+        const pieces = Math.max(1, Math.ceil(Math.abs(s2 - s1) / step));
+        for (let piece = 0; piece < pieces && count < most; piece++, count++) {
+          made.s1[count] = s1 + (s2 - s1) * piece / pieces;
+          made.d1[count] = d1 + (d2 - d1) * piece / pieces;
+          made.s2[count] = s1 + (s2 - s1) * (piece + 1) / pieces;
+          made.d2[count] = d1 + (d2 - d1) * (piece + 1) / pieces;
+          made.depth[count] = (made.s1[count] + made.s2[count]) / 2;
+          made.shade[count] = one.building.shade[i];
+          made.of[count] = one.building;
+        }
+      }
+    }
+    made.count = count;
+    made.order.length = count;
+    for (let i = 0; i < count; i++) made.order[i] = i;
+    made.order.sort((a, b) => made.depth[b] - made.depth[a]);
+    return made;
+  }
+
+  return { turn, plane, join, known, exits, next, place, car, building, stand, walls, ROUND, FLOOR, TINTS };
+})();
+// world:end
+
+// --- the page ---------------------------------------------------------------
+
+// The map is drawn as in the other pages of the site: with the style and the
+// tiles of this server, read from the file a piece at a time, or with a
+// public style. Where the file has no tiles, they are asked of the internet,
+// if the server was told an address for that.
+const onlineTiles = %ONLINE_TILES%; // written by the server: that address, or nothing
+const fromFile = new pmtiles.Protocol().tile;
+maplibregl.addProtocol('pmtiles', !onlineTiles ? fromFile : async (request, abort) => {
+  const answer = await fromFile(request, abort);
+  if (request.type === 'json') {
+    // The file says where its tiles end, and the map would ask for none
+    // beyond that. Here it has to ask.
+    delete answer.data.bounds;
+    return answer;
+  }
+  if (answer.data && answer.data.byteLength) return answer;
+  const numbers = /\/(\d+)\/(\d+)\/(\d+)$/.exec(request.url);
+  if (!numbers) return answer;
+  try {
+    const response = await fetch(onlineTiles.replace('{z}', numbers[1]).replace('{x}', numbers[2]).replace('{y}', numbers[3]), { signal: abort.signal });
+    if (response.ok) return { data: await response.arrayBuffer() };
+  } catch (problem) {
+    if (abort.signal.aborted) throw problem; // the map no longer wants this tile
+  }
+  return answer; // no tile there either: that part of the map stays empty
+});
+
+// Where the game starts: the point in the address, after the #, or the
+// Mercado Público of Porto Alegre, where the other pages of the site open.
+const start = { lat: -30.0275, lon: -51.2281 };
+{
+  const asked = new URLSearchParams(location.hash.slice(1));
+  const lat = Number(asked.get('lat')), lon = Number(asked.get('lon'));
+  if (asked.get('lat') && asked.get('lon') && Math.abs(lat) <= 90 && Math.abs(lon) <= 180) Object.assign(start, { lat, lon });
+}
+// An address typed by hand starts the game again, there.
+addEventListener('hashchange', () => location.reload());
+
+// The flat sheet the streets are measured on is laid where the game starts,
+// and again wherever the game is taken to.
+let sheet = World.plane(start.lat, start.lon);
+
+// What is asked of the server. Every road within RADIUS of the point asked
+// comes in the answer, so that around the car everything is known; when the
+// car is AGAIN metres from that point, the roads around it are asked again.
+// REACH, how far ahead the road is drawn, has to fit in what is left.
+const RADIUS = 600, AGAIN = 300, REACH = 240;
+
+// How the car goes, in metres and seconds.
+const TOP = 25;    // the most it does: 90 km/h
+const PUSH = 5;    // what it gains each second with the accelerator down
+const BRAKE = 9;   // what it loses each second with the accelerator up, or before a bend
+const GRIP = 9;    // the pull to the side it takes in a bend: it slows down to keep under it
+const TURN = 0.45; // and it turns no faster than so many radians a second: the corner of two streets takes three seconds and a half
+const SLOWEST = 5; // though no bend makes it go slower than this: 18 km/h
+
+const mini = new maplibregl.Map({
+  container: 'mini',
+  style: '%MAP_STYLE%', // written by the server: its own style, or a public one when it has no tiles
+  center: [start.lon, start.lat],
+  zoom: 15.6,
+  interactive: false,
+  attributionControl: false,
+});
+mini.addControl(new maplibregl.AttributionControl({ compact: true }));
+mini.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-left'); // in sight only while the map is open
+// The credits of the map start open, and close when the map is dragged.
+// This one is never dragged, and has no room for them open.
+mini.on('load', () => {
+  const credits = document.querySelector('#mini .maplibregl-ctrl-attrib');
+  if (credits) { credits.classList.remove('maplibregl-compact-show'); credits.removeAttribute('open'); }
+});
+// The streets a car may use are painted over the map in a colour a little
+// apart from that of the others, under the names: they are the ones the
+// game has, from the last answer of the server.
+let drivable = { type: 'FeatureCollection', features: [] };
+function showDrivable(items) {
+  drivable = { type: 'FeatureCollection', features: items.map((item) => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: item.road.line } })) };
+  const source = mini.getSource('drivable');
+  if (source) source.setData(drivable);
+}
+mini.on('load', () => {
+  const names = mini.getStyle().layers.find((layer) => layer.type === 'symbol');
+  mini.addSource('drivable', { type: 'geojson', data: drivable });
+  mini.addLayer({ id: 'drivable', type: 'line', source: 'drivable', layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#ffdca6', 'line-width': ['interpolate', ['linear'], ['zoom'], 13, 1, 16, 3.5, 19, 11] } }, names && names.id);
+});
+const arrow = document.createElement('div');
+arrow.className = 'arrow';
+arrow.innerHTML = '<svg viewBox="0 0 22 22" aria-hidden="true"><path d="M11 1.5 L18 19.5 L11 15.5 L4 19.5 Z"/></svg>'; // it points up: north, before it is turned
+const marker = new maplibregl.Marker({ element: arrow, rotationAlignment: 'map' }).setLngLat([start.lon, start.lat]).addTo(mini); // turned with the map, not with the page
+// The map in the corner turns with the car: the way the car goes is up, so
+// that what is to the left on the map is to the left in the picture. toward
+// is that way as the map counts it, in degrees from the north, clockwise.
+// Open, to choose a place, the map has the north up, as maps have.
+const toward = () => 90 - facing * 180 / Math.PI;
+const north = document.getElementById('north');
+
+const page = {
+  box: document.getElementById('mini-box'), choose: document.getElementById('choose'), chooseSay: document.getElementById('choose-say'),
+  open: document.getElementById('map-open'), go: document.getElementById('map-go'), back: document.getElementById('map-back'),
+  street: document.getElementById('street'), wrong: document.getElementById('wrong-way'),
+  speed: document.getElementById('speed'), say: document.getElementById('say'), stage: document.getElementById('stage'),
+  signs: document.getElementById('signs'), ahead: document.getElementById('ahead'), ways: document.getElementById('ways'),
+  gas: document.getElementById('gas'), left: document.getElementById('steer-left'), right: document.getElementById('steer-right'),
+};
+// say writes in the middle of the picture, or takes away what is there.
+function say(text) {
+  if (page.say.textContent !== text) page.say.textContent = text;
+  page.say.hidden = !text;
+}
+const write = (element, text) => { if (element.textContent !== text) element.textContent = text; };
+
+// --- the roads ----------------------------------------------------------------
+
+// roadsAround asks for every road within so many metres of a point: the
+// whole list, page after page.
+async function roadsAround(lat, lon, radius, limit) {
+  const items = [];
+  let after = '';
+  for (let pages = 0; pages < 20; pages++) {
+    const response = await fetch('/v1/roads/nearby?lat=' + lat.toFixed(6) + '&lon=' + lon.toFixed(6) + '&radius=' + radius + '&limit=' + limit + after);
+    if (!response.ok) throw new Error('/v1/roads/nearby: ' + response.status);
+    const reply = await response.json();
+    items.push(...reply.data);
+    if (!reply.meta.next || limit < 1000) break;
+    after = '&after=' + encodeURIComponent(reply.meta.next);
+  }
+  return items;
+}
+
+let car = null;        // the car, once there are roads to put it on
+let asking = false;    // a question to the server is on its way
+let failed = false;    // the last one got no answer
+let nowhere = false;   // there is no road to start on
+let fetches = 0;       // answers received, for whoever looks from outside
+let askedAt = null;    // the point of the last answer, in metres on the sheet
+
+let lastItems = [];    // the roads of the last answer, as they came
+let epoch = 0;         // how many times the game was put somewhere: an answer asked for before the last time is of no use
+
+// find looks for the roads to start on at a point: those within RADIUS of
+// it or, where there are none, those within RADIUS of the nearest point of
+// a road up to 2 km away. Nothing, where no road is that near.
+async function find(lat, lon) {
+  let items = await roadsAround(lat, lon, RADIUS, 1000);
+  if (!items.length) {
+    const [nearest] = await roadsAround(lat, lon, 2000, 1);
+    if (!nearest) return null;
+    ({ lat, lon } = nearest.nearest);
+    items = await roadsAround(lat, lon, RADIUS, 1000);
+    if (!items.length) return null;
+  }
+  return { lat, lon, items };
+}
+
+// put starts the game on the roads that find found: the sheet is laid
+// there, and the car is on the road nearest to the point, stopped.
+function put(found) {
+  epoch++;
+  sheet = World.plane(found.lat, found.lon);
+  const net = World.join(sheet, found.items, found, RADIUS), first = found.items[0];
+  car = World.car(net, World.place(net, sheet, first.road.id, first.nearest.lat, first.nearest.lon));
+  car.extend(REACH);
+  lastItems = found.items;
+  showDrivable(lastItems);
+  askedAt = { x: 0, y: 0 };
+  fetches++;
+  failed = nowhere = braking = false;
+  speed = eyeAside = 0;
+  shown = null; // the map goes there at once
+  buildings.clear(); // those of the place it was at are on another sheet
+  townAt = null;
+  standing = [];
+  stoodAs = '';
+}
+
+// load asks for the roads around a point and gives them to the car. The
+// first time, it puts the car on the road nearest to the point, as find and
+// put say.
+async function load(lat, lon) {
+  if (asking) return;
+  asking = true;
+  const asked = epoch;
+  try {
+    if (!car) {
+      const found = await find(lat, lon);
+      if (asked !== epoch) return;
+      if (found) put(found); else nowhere = true;
+      return;
+    }
+    const items = await roadsAround(lat, lon, RADIUS, 1000);
+    if (asked !== epoch) return; // the game was taken elsewhere meanwhile
+    const net = World.join(sheet, items, { lat, lon }, RADIUS);
+    if (!car.use(net)) {
+      // The road it was on is gone from the map: on the nearest one there is.
+      if (!items.length) { car = null; nowhere = true; return; }
+      car = World.car(net, World.place(net, sheet, items[0].road.id, items[0].nearest.lat, items[0].nearest.lon));
+    }
+    car.extend(REACH);
+    lastItems = items;
+    if (!choosing) showDrivable(items);
+    askedAt = { x: sheet.x(lon), y: sheet.y(lat) };
+    fetches++;
+    failed = false;
+  } catch (problem) {
+    failed = true;
+    setTimeout(() => { asking = false; const at = position(); load(at.lat, at.lon); }, 2000); // again in a moment
+    return;
+  } finally {
+    if (!failed) asking = false;
+  }
+}
+
+// --- the buildings ------------------------------------------------------------
+
+// The buildings beside the road are those of the map: the nearest thousand
+// within TOWN metres of the car, asked of the server again when the car is
+// TOWN_AGAIN metres from where they were last asked for. They are scenery:
+// with no answer the game goes on without them, and asks again in a while.
+const TOWN = 320, TOWN_AGAIN = 120;
+const buildings = new Map();     // by id, each as World.building lays it on the sheet
+let townAt = null;               // where they were last asked for, in metres on the sheet
+let askingTown = false;          // a question about them is on its way
+let townFetches = 0;             // answers received
+let townAfter = 0;               // no question before this moment: the last one got no answer
+let standing = [], stoodAs = ''; // those beside the way of the car, and what they were placed for
+let walls = 0;                   // parts of walls in the last picture, for whoever looks from outside
+let boards = 0, nearBoard = null; // and boards of sharp bends, with where the nearest one was painted
+
+async function buildingsAround(lat, lon) {
+  if (askingTown) return;
+  askingTown = true;
+  const asked = epoch;
+  try {
+    const response = await fetch('/v1/buildings/nearby?lat=' + lat.toFixed(6) + '&lon=' + lon.toFixed(6) + '&radius=' + TOWN + '&limit=1000');
+    if (!response.ok) throw new Error('/v1/buildings/nearby: ' + response.status);
+    const reply = await response.json();
+    if (asked !== epoch) return; // the game was taken elsewhere meanwhile
+    const x = sheet.x(lon), y = sheet.y(lat);
+    for (const item of reply.data) {
+      if (buildings.has(item.building.id)) continue;
+      const one = World.building(sheet, item);
+      if (one) buildings.set(one.id, one);
+    }
+    // Those left far behind are forgotten.
+    if (buildings.size > 4000) for (const [id, one] of buildings) if (Math.hypot(one.cx - x, one.cy - y) > 2 * TOWN) buildings.delete(id);
+    townAt = { x, y };
+    townFetches++;
+  } catch (problem) {
+    townAfter = clock + 5000;
+  } finally {
+    askingTown = false;
+  }
+}
+
+// position is where the car is, in degrees: where the game starts, before
+// there is a car.
+function position() {
+  if (!car) return { lat: start.lat, lon: start.lon };
+  const at = car.where();
+  return { lat: sheet.lat(at.y), lon: sheet.lon(at.x) };
+}
+
+// --- another place ------------------------------------------------------------
+
+// The map in the corner opens to the size of the picture, and can then be
+// moved and zoomed: the game waits. The pin in the middle of it is where the
+// game is taken to with "Dirigir aqui": the car is put on the road nearest
+// to it. "Voltar", or the Esc key, closes the map and the game goes on
+// where it was. While the map is open, the streets painted on it are those
+// a car may use around its middle, asked of the server as the map moves.
+let choosing = false, going = false, looked = 0, looking = null;
+const hands = [mini.dragPan, mini.scrollZoom, mini.doubleClickZoom, mini.touchZoomRotate, mini.keyboard]; // what moves the map
+const chooseSay = (text) => write(page.chooseSay, text || 'Leve o alfinete até o lugar para onde quer ir.');
+function openMap() {
+  if (choosing) return;
+  choosing = true;
+  gas = false;
+  page.box.classList.add('big');
+  page.choose.hidden = false;
+  chooseSay('');
+  mini.resize();
+  mini.jumpTo({ bearing: 0 }); // north up, and the arrow shows where the car was going
+  for (const hand of hands) hand.enable();
+  mini.touchZoomRotate.disableRotation(); // and it stays up
+  mini.keyboard.disableRotation();
+  mini.getCanvas().tabIndex = 0;
+  mini.getCanvas().focus({ preventScroll: true }); // the arrows of the keyboard move the map
+}
+function closeMap() {
+  if (!choosing) return;
+  choosing = false;
+  for (const hand of hands) hand.disable();
+  mini.getCanvas().removeAttribute('tabindex');
+  if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); // the space bar is the accelerator again
+  page.box.classList.remove('big');
+  page.choose.hidden = true;
+  mini.resize();
+  const where = position();
+  mini.jumpTo({ center: [where.lon, where.lat], zoom: 15.6 });
+  showDrivable(lastItems);
+  shown = null; // the map is turned to the car again
+  steered = true; // the picture is painted again
+}
+// driveHere takes the game to the middle of the map.
+async function driveHere() {
+  if (going) return;
+  going = page.go.disabled = true;
+  chooseSay('Procurando as ruas…');
+  const middle = mini.getCenter();
+  try {
+    const found = await find(middle.lat, middle.lng);
+    if (!found) { chooseSay('Não há rua para carros a até 2 km deste ponto. Escolha outro lugar.'); return; }
+    put(found);
+    const where = position();
+    keptAs = '#lat=' + where.lat.toFixed(6) + '&lon=' + where.lon.toFixed(6);
+    history.replaceState(null, '', keptAs); // the address is of the new place from now
+    closeMap();
+  } catch (problem) {
+    chooseSay('O servidor não respondeu. Tente de novo.');
+  } finally {
+    going = page.go.disabled = false;
+  }
+}
+// paintAround paints the streets a car may use around the middle of the open
+// map: as far as its corners, and no further than the server answers for.
+async function paintAround() {
+  if (!choosing) return;
+  if (mini.getZoom() < 13) { chooseSay('Aproxime o mapa para ver as ruas.'); return; }
+  if (!going) chooseSay('');
+  const middle = mini.getCenter(), corner = mini.getBounds().getNorthEast(), flat = World.plane(middle.lat, middle.lng);
+  const radius = Math.round(Math.max(300, Math.min(2000, Math.hypot(flat.x(corner.lng), flat.y(corner.lat)))));
+  const mine = ++looked;
+  try {
+    const items = await roadsAround(middle.lat, middle.lng, radius, 999); // one answer is enough: the list is not followed
+    if (mine === looked && choosing) showDrivable(items);
+  } catch (problem) { /* the streets stay as they were painted */ }
+}
+mini.on('moveend', () => {
+  if (!choosing) return;
+  clearTimeout(looking);
+  looking = setTimeout(paintAround, 350); // when the map has stopped
+});
+mini.on('click', (event) => {
+  if (!choosing) openMap();
+  else mini.easeTo({ center: event.lngLat, duration: 300 }); // a click brings that point under the pin
+});
+page.open.addEventListener('click', openMap);
+page.go.addEventListener('click', driveHere);
+page.back.addEventListener('click', closeMap);
+
+// --- the controls -------------------------------------------------------------
+
+// The accelerator: the space bar, a finger or a button of the mouse held on
+// the picture, or the button under it. The way out of the next crossing: the
+// arrows of the keyboard to the left and to the right, or the two buttons;
+// the arrow up takes the choice back.
+let gas = false, pressed = false, steered = false;
+// steer asks for a way out one further to the left (-1) or to the right (1)
+// at the crossing of the plates, or (0) for the one the car would take. A
+// crossing nearer than tooLate stays as it is: the car is turning into it,
+// or could no longer slow down for another way out.
+const tooLate = () => Math.max(World.ROUND + 3, speed * speed / (2 * BRAKE));
+function steer(delta) {
+  if (!car || choosing) return;
+  if (car.steer(delta, tooLate())) steered = true;
+}
+const arrows = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: 0 };
+addEventListener('keydown', (event) => {
+  // With the map open the keys are for the map, but Esc, which closes it.
+  if (choosing) { if (event.code === 'Escape') closeMap(); return; }
+  // A key pressed on a link, or on a button other than the accelerator, is for it.
+  if (event.target.closest('a, input, textarea, select, summary, button:not(#gas)') || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.code === 'Space') {
+    event.preventDefault(); // the bar would move the page down
+    gas = pressed = true;
+  } else if (event.code in arrows) {
+    event.preventDefault();
+    if (!event.repeat) steer(arrows[event.code]);
+  }
+});
+addEventListener('keyup', (event) => { if (event.code === 'Space') gas = false; });
+addEventListener('blur', () => { gas = false; });
+document.addEventListener('visibilitychange', () => { gas = false; });
+// hold makes something an accelerator for as long as it is held.
+function hold(element, unless) {
+  element.addEventListener('pointerdown', (event) => {
+    if (choosing || (unless && event.target.closest(unless))) return;
+    event.preventDefault();
+    element.setPointerCapture(event.pointerId);
+    element.classList.add('down');
+    gas = pressed = true;
+  });
+  for (const kind of ['pointerup', 'pointercancel', 'lostpointercapture']) element.addEventListener(kind, () => { gas = false; element.classList.remove('down'); });
+  element.addEventListener('contextmenu', (event) => event.preventDefault());
+}
+hold(page.stage, '.mini');
+hold(page.gas);
+for (const [button, delta] of [[page.left, -1], [page.right, 1]]) {
+  button.addEventListener('click', (event) => {
+    steer(delta);
+    // Clicked with the mouse or a finger, the button does not keep the
+    // keyboard: the space bar goes on being the accelerator.
+    if (event.detail) button.blur();
+  });
+  button.addEventListener('contextmenu', (event) => event.preventDefault());
+}
+
+// --- the picture ---------------------------------------------------------------
+
+// The picture is painted row by row, as the machines of 1986 did. The eye is
+// behind the car and above it, looking along the road, with the horizon on a
+// fixed row. A row under the horizon shows the ground at one distance ahead:
+// the nearer, the lower. On each row the road is a strip, wider the nearer
+// it is, and moved to the side by how much the way has turned up to there.
+const view = document.getElementById('view'), paint = view.getContext('2d', { alpha: false });
+paint.imageSmoothingEnabled = false; // a picture made larger or smaller keeps its points whole
+const W = view.width, H = view.height;
+const HORIZON = 92;      // the row of the horizon
+const FOCAL = 168;       // a metre across, one metre ahead of the eye, is so many points wide
+const EYE_UP = 2.4;      // the eye above the ground, in metres
+const EYE_BACK = 4.5;    // and behind the car
+const STEP = 2;          // the way is measured every so many metres
+const WALK = 1.8;        // a sidewalk is so many metres wide
+const LAMPS = 22;        // a lamp of the street every so many metres
+const CLEAR = WALK + 0.8; // no wall of a building is nearer to the road than this: the lamps stand in front of the walls
+const ASIDE = 70;        // a building further than this from the way is not drawn
+const WALL = 6;          // a wall is drawn in parts of at most so many metres along the way
+const WALLS = 1500;      // the most parts of walls in one picture
+const TURNED = 0.3;      // turning faster than so many radians a second, the car is seen turned
+const SHARP = 0.03;      // where the way turns more than so many radians a metre, boards with an arrow stand along the outside of the bend
+const BOARDS = 6;        // one every so many metres, at fixed places of the way
+const BOARD_W = 1.6, BOARD_H = 1.3, BOARD_UP = 0.5, BOARD_OUT = 1.3; // a board, in metres: its width, its height, how far above the ground and how far from the road
+const colours = {
+  ground: ['#4a3d5c', '#52446a'], far: '#4e4063', walk: ['#9d8fa6', '#a89ab0'], kerb: '#d9cfdc',
+  road: ['#2b2942', '#302e49'], roadFar: '#2e2b45', yellow: '#f3b93f', white: '#efe6ee', haze: '255, 176, 112',
+  pole: '#1c1a33', light: '#ffe9a8', blink: '#ffb01f', zebraFar: '#8f8aa2',
+  // The walls of a building, by its colour: in the shade, in between, and lit by the sun.
+  tints: [['#7d6a72', '#b89a86', '#e8c9a0'], ['#70495a', '#a86c62', '#d98f6e'], ['#73566b', '#ad7f89', '#e0a7a0'], ['#85747f', '#c2ab9c', '#f1dcb8'],
+    ['#5a5677', '#827d9c', '#a9a3bd'], ['#536473', '#7a8f94', '#9fb6b0'], ['#683f51', '#9a5b58', '#c97862'], ['#735a58', '#ab8562', '#dcae68']],
+  board: '#ffcf4a', arrow: '#2a2206', // the boards of a sharp bend
+  glass: 'rgba(28, 26, 51, 0.4)', glow: 'rgba(255, 224, 160, 0.5)', // its windows: dark, or with the lights on
+};
+
+// The sky is painted once, all the way around: a strip as wide as a whole
+// turn, with the sun low in the west and the outline of a town under it.
+// Each picture shows the part of it the car is facing.
+const AROUND = Math.round(2 * Math.PI * FOCAL);
+const sky = (() => {
+  const strip = document.createElement('canvas');
+  strip.width = AROUND;
+  strip.height = HORIZON;
+  const draw = strip.getContext('2d');
+  const colour = draw.createLinearGradient(0, 0, 0, HORIZON);
+  colour.addColorStop(0, '#2a2757');
+  colour.addColorStop(0.45, '#7a3a72');
+  colour.addColorStop(0.8, '#e0646a');
+  colour.addColorStop(1, '#ffb070');
+  draw.fillStyle = colour;
+  draw.fillRect(0, 0, AROUND, HORIZON);
+  // The west is at the middle of the strip: the glow, and the sun, half set.
+  const west = AROUND / 2;
+  const glow = draw.createRadialGradient(west, HORIZON, 4, west, HORIZON, 190);
+  glow.addColorStop(0, 'rgba(255, 236, 170, 0.95)');
+  glow.addColorStop(0.25, 'rgba(255, 190, 110, 0.55)');
+  glow.addColorStop(1, 'rgba(255, 170, 100, 0)');
+  draw.fillStyle = glow;
+  draw.fillRect(west - 200, 0, 400, HORIZON);
+  draw.fillStyle = '#fff1bf';
+  draw.beginPath();
+  draw.arc(west, HORIZON - 3, 13, 0, 2 * Math.PI);
+  draw.fill();
+  // The town: blocks of uneven height, the same every time, with a few
+  // windows lit. Away from the sun, darker.
+  let seed = 20261121;
+  const random = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let x = 0; x < AROUND;) {
+    const wide = 5 + Math.floor(random() * 12), tall = 3 + Math.floor(random() * random() * 30);
+    draw.fillStyle = '#231f42';
+    draw.fillRect(x, HORIZON - tall, wide, tall);
+    draw.fillStyle = '#ffcf7a';
+    for (let lit = 0; lit < tall * wide / 40; lit++) draw.fillRect(x + 1 + Math.floor(random() * (wide - 2)), HORIZON - 2 - Math.floor(random() * (tall - 2)), 1, 1);
+    x += wide + (random() < 0.3 ? 1 + Math.floor(random() * 4) : 0);
+  }
+  return strip;
+})();
+
+// The car: seen from behind, painted once for each way it is seen: straight
+// (0), leaning in a gentle bend (-1 to the left, 1 to the right), and turned
+// in a sharp one (-2, 2), with the lights of the brake on and off.
+const CAR_W = 70, CAR_H = 46;
+function carPicture(lean, braking) {
+  const picture = document.createElement('canvas');
+  picture.width = CAR_W;
+  picture.height = CAR_H;
+  const draw = picture.getContext('2d');
+  const box = (colour, x, y, w, h) => { draw.fillStyle = colour; draw.fillRect(x, y, w, h); };
+  const shape = (colour, points) => {
+    draw.fillStyle = colour;
+    draw.beginPath();
+    points.forEach(([x, y], index) => index ? draw.lineTo(x, y) : draw.moveTo(x, y));
+    draw.fill();
+  };
+  const red = braking ? '#ff3b2f' : '#a3261d';
+  if (Math.abs(lean) < 2) {
+    box('rgba(18, 14, 36, 0.45)', 4, 40, 62, 6);          // its shadow on the road
+    box('#15131f', 7, 33, 12, 11);                          // the wheels
+    box('#15131f', 51, 33, 12, 11);
+    const top = lean * 2;                                   // the roof goes to the outside of the bend
+    shape('#0a6570', [[13 + top, 22], [57 + top, 22], [51 + top, 5], [19 + top, 5]]);   // the cabin
+    shape('#1c2f4a', [[17 + top, 20], [53 + top, 20], [48 + top, 8], [22 + top, 8]]);   // its window
+    shape('#3d5d86', [[24 + top, 9], [34 + top, 9], [29 + top, 19], [19 + top, 19]]);   // the sky in the window
+    box('#35c4cf', 20 + top, 4, 30, 2);                     // light on the roof
+    box('#0e8f9b', 5, 21, 60, 16);                          // the body
+    box('#12a5b2', 5, 21, 60, 2);
+    box('#075059', 8, 36, 54, 5);                           // the bumper
+    box(red, 7, 25, 13, 6);                                 // the lights
+    box(red, 50, 25, 13, 6);
+    if (braking) { box('#ffd0b8', 9, 26, 9, 3); box('#ffd0b8', 52, 26, 9, 3); }
+    box('#f2efe6', 28, 28, 14, 6);                          // the plate
+    box('#0b3b42', 30, 30, 10, 2);
+    return picture;
+  }
+  // Turned: drawn with its nose to the left, which shows its back and its
+  // left side, and the other way around for the right.
+  if (lean > 0) { draw.translate(CAR_W, 0); draw.scale(-1, 1); }
+  shape('rgba(18, 14, 36, 0.45)', [[1, 33], [20, 44], [68, 40], [68, 45], [18, 46], [1, 38]]); // its shadow on the road
+  box('#15131f', 55, 32, 11, 10);                            // the back wheel of the other side
+  shape('#0a6570', [[9, 21], [14, 7], [31, 5], [28, 22]]);   // the side of the cabin
+  shape('#16263d', [[12, 19], [16, 9], [28, 8], [26, 20]]);  // its windows
+  shape('#0a6570', [[20, 20], [22, 8], [24, 8], [22, 20]]);  // the post between them
+  shape('#0a6570', [[28, 22], [62, 23], [56, 7], [31, 5]]);  // the back of the cabin
+  shape('#1c2f4a', [[31, 20], [58, 21], [53, 9], [33, 8]]);  // its window
+  shape('#3d5d86', [[35, 9], [43, 9], [39, 19], [31, 19]]);  // the sky in the window
+  shape('#35c4cf', [[16, 6], [31, 4], [55, 6], [55, 8], [31, 6], [16, 8]]); // light on the roof
+  shape('#0b7a85', [[4, 20], [22, 21], [22, 38], [4, 30]]);  // the side of the body
+  shape('#12a5b2', [[4, 20], [22, 21], [22, 23], [4, 22]]);
+  shape('#075059', [[4, 28], [22, 35], [22, 41], [4, 32]]);  // its sill
+  box('#15131f', 12, 31, 9, 13);                             // the wheels of the side that shows: the back one
+  box('#2b2836', 14, 34, 5, 6);
+  box('#15131f', 3, 27, 6, 10);                              // and the front one, further away
+  box('#2b2836', 4, 30, 3, 4);
+  shape('#0e8f9b', [[22, 21], [66, 23], [66, 36], [22, 38]]); // the back of the body
+  shape('#12a5b2', [[22, 21], [66, 23], [66, 25], [22, 23]]);
+  shape('#075059', [[24, 37], [64, 35], [64, 39], [24, 42]]); // the bumper
+  box(red, 24, 25, 12, 6);                                   // the lights
+  box(red, 53, 26, 11, 6);
+  if (braking) { box('#ffd0b8', 26, 26, 8, 3); box('#ffd0b8', 55, 27, 7, 3); }
+  box('#f2efe6', 38, 28, 12, 6);                             // the plate
+  box('#0b3b42', 40, 30, 8, 2);
+  return picture;
+}
+const carPictures = {};
+for (const lean of [-2, -1, 0, 1, 2]) for (const braking of [false, true]) carPictures[lean + ':' + braking] = carPicture(lean, braking);
+// Where the two lights of the back are in each picture, for the one that
+// blinks: the left one and the right one, each its left, top, width and height.
+const turnedLights = [[24, 25, 12, 6], [53, 26, 11, 6]], mirrored = ([x, y, w, h]) => [CAR_W - x - w, y, w, h];
+const carLights = { '-2': turnedLights, '-1': [[7, 25, 13, 6], [50, 25, 13, 6]], 0: [[7, 25, 13, 6], [50, 25, 13, 6]], 1: [[7, 25, 13, 6], [50, 25, 13, 6]],
+  2: [mirrored(turnedLights[1]), mirrored(turnedLights[0])] };
+
+// A board of a sharp bend: yellow, with an arrow to the side the way turns
+// to. Painted once for each side, and put in the picture at the size its
+// distance gives it.
+function boardPicture(toLeft) {
+  const picture = document.createElement('canvas');
+  picture.width = 32;
+  picture.height = 26;
+  const draw = picture.getContext('2d');
+  draw.fillStyle = colours.arrow;
+  draw.fillRect(0, 0, 32, 26);
+  draw.fillStyle = colours.board;
+  draw.fillRect(2, 2, 28, 22);
+  // The arrow, drawn pointing left: a thick angle with its tip at the left.
+  draw.fillStyle = colours.arrow;
+  draw.beginPath();
+  for (const [x, y] of [[19, 4], [26, 4], [15, 13], [26, 22], [19, 22], [8, 13]]) draw.lineTo(toLeft ? x : 32 - x, y);
+  draw.fill();
+  return picture;
+}
+const boardPictures = { left: boardPicture(true), right: boardPicture(false) };
+
+// What the picture needs of the way, measured every STEP metres from a
+// little behind the car to as far as the road is drawn.
+const COUNT = Math.ceil((REACH + 8) / STEP) + 2;
+const headings = new Float64Array(COUNT + 1), aside = new Float64Array(COUNT + 1);
+
+let speed = 0;          // metres a second
+let braking = false;    // the car is slowing down: its lights say so
+let eyeAside = 0;       // the car and the eye to the right of the middle of the road, in metres
+let facing = 0;         // the heading of the car, with the corners rounded
+let lean = 0;           // how the car is seen in a bend: leaning (-1 to the left, 1 to the right) or turned (-2, 2)
+let swing = 0;          // how fast the car is turning, in radians a second, to the left more than zero: what lean goes by
+let paints = 0;         // pictures painted, for whoever looks from outside
+
+// frame moves the car for the time that passed and paints the picture. It
+// says whether the next picture would be the same as this one: the car is
+// stopped, its lights of the brake off and none blinking, with nobody on
+// the accelerator, and in its place on the road.
+function frame(seconds) {
+  paints++;
+  if (!car) { paintNothing(); return true; }
+  car.extend(REACH + 2 * STEP);
+  const bend = car.bends();
+  // The way, from the first measure at or before 4 m behind the car. The
+  // measures are at fixed places of the way, not of the car: what is
+  // painted from them does not shimmer as the car goes.
+  const first = Math.floor((car.odo - 4) / STEP) * STEP;
+  for (let k = 0; k <= COUNT; k++) headings[k] = bend(first + k * STEP);
+  facing = bend(car.odo);
+
+  // How fast it may go: slow enough for every bend ahead by the time it is
+  // there, and able to stop where the known roads end. A bend is taken
+  // with no more pull to the side than GRIP, which is what counts in the
+  // bends of an avenue, and turning no faster than TURN, which is what
+  // counts at the corner of two streets: there the turn has to last long
+  // enough to be seen.
+  let limit = TOP;
+  for (let k = 2; k < COUNT; k++) {
+    const ahead = Math.max(0, first + k * STEP - car.odo); // the piece the car is in counts as here
+    if (ahead > 150) continue;
+    const curve = Math.abs(headings[k + 1] - headings[k]) / STEP;
+    if (curve > 1e-4) limit = Math.min(limit, Math.sqrt(Math.min(GRIP / curve, Math.max(SLOWEST, TURN / curve) ** 2) + 2 * BRAKE * ahead));
+  }
+  if (car.blocked) limit = Math.min(limit, Math.sqrt(2 * BRAKE * Math.max(0, car.end - car.odo - 0.5)));
+  const wanted = gas ? limit : 0;
+  braking = speed > wanted + 0.01;
+  speed = speed < wanted ? Math.min(wanted, speed + PUSH * seconds) : Math.max(wanted, speed - BRAKE * seconds);
+  car.move(speed * seconds);
+
+  // How far to the side the road is at each measure, seen from the car: the
+  // sum, along the way, of how much it points away from where the car faces.
+  // A way that turns right around is held at a strong bend.
+  aside[0] = 0;
+  for (let k = 0; k < COUNT; k++) {
+    const away = Math.max(-1.3, Math.min(1.3, (headings[k] + headings[k + 1]) / 2 - facing));
+    aside[k + 1] = aside[k] - Math.sin(away) * STEP; // a turn to the left moves the road to the left: fewer points across
+  }
+  const offset = (s) => {
+    const f = Math.max(0, Math.min(COUNT - 1e-6, (s - first) / STEP)), k = Math.floor(f);
+    return aside[k] + (aside[k + 1] - aside[k]) * (f - k);
+  };
+  const here = offset(car.odo);
+
+  // The car keeps to the right: on a street with two directions, in its
+  // half, and in the lane by the kerb where that half has two; on a street
+  // with one direction, in the right lane where there are two, and in the
+  // middle where there is one.
+  const on = car.stretch(car.odo), wide = on.road.half;
+  const wantedAside = on.road.direction === 'both' ? wide * (wide >= 5 ? 0.75 : 0.5) : wide >= 3.8 ? wide / 2 : 0;
+  eyeAside += (wantedAside - eyeAside) * Math.min(1, seconds * 2.5);
+  // The car leans in a gentle bend and is seen turned, a little from its
+  // side, in a sharp one: by how fast it is turning, which follows the bend
+  // with a little delay.
+  const turning = (bend(car.odo + 1) - bend(car.odo - 1)) / 2 * speed; // radians a second: to the left, more than zero
+  swing += (turning - swing) * Math.min(1, seconds * 10);
+  // A picture stays until the turning is well under what brought it.
+  const leaning = Math.abs(lean), fast = Math.abs(swing);
+  lean = (fast > (leaning === 2 ? TURNED * 0.7 : TURNED) ? 2 : fast > (leaning >= 1 ? 0.08 : 0.12) ? 1 : 0) * (swing > 0 ? -1 : 1);
+
+  // The sky, turned to where the car faces.
+  const column = ((-facing % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) * FOCAL;
+  const from = Math.round(column - W / 2 + AROUND) % AROUND;
+  paint.drawImage(sky, from, 0, Math.min(W, AROUND - from), HORIZON, 0, 0, Math.min(W, AROUND - from), HORIZON);
+  if (from + W > AROUND) paint.drawImage(sky, 0, 0, from + W - AROUND, HORIZON, AROUND - from, 0, from + W - AROUND, HORIZON);
+
+  // The crossings on the way: the points where a street leaves to a side.
+  // A street that leaves is painted across the side it leaves by: its
+  // asphalt, from its own half width before the point to as much after it,
+  // and a sidewalk of its own along each edge. Before the crossing, across
+  // the road the car is on, a crosswalk; inside it, no lines on the ground.
+  const crossings = [];
+  for (const point of [...car.trail, ...car.path]) if (point.left || point.right) crossings.push({ s: point.s, left: point.left, right: point.right, wide: Math.max(point.left, point.right) });
+
+  // The ground, from the nearest row up to the horizon.
+  for (let y = H - 1; y > HORIZON; y--) {
+    const down = y - HORIZON, ahead = FOCAL * EYE_UP / down - EYE_BACK, s = car.odo + ahead;
+    const scale = down / EYE_UP;                      // points for a metre across, on this row
+    const deep = FOCAL * EYE_UP / (down * (down + 1)); // metres of road this row covers
+    const band = Math.floor(s / 4) & 1;
+    paint.fillStyle = deep > 2 ? colours.far : colours.ground[band];
+    paint.fillRect(0, y, W, 1);
+    if (s > car.end) continue; // beyond what is known: no road yet
+    const state = car.stretch(s), half = state.road.half;
+    const middle = W / 2 + (offset(s) - here - eyeAside) * scale;
+    const left = Math.round(middle - half * scale), right = Math.round(middle + half * scale);
+    const walk = Math.max(1, Math.round(WALK * scale)), kerb = Math.max(1, Math.round(0.18 * scale));
+    // What this row is of the crossings: the asphalt of a street that leaves
+    // (open), the sidewalk along it (beside: how far from its kerb, in
+    // metres, and less than zero for none), the crosswalk, or the inside.
+    let openLeft = false, openRight = false, besideLeft = -1, besideRight = -1, zebra = false, inside = false;
+    for (const one of crossings) {
+      const away = Math.abs(s - one.s);
+      if (one.left && away <= one.left) openLeft = true;
+      else if (one.left && away <= one.left + WALK) besideLeft = away - one.left;
+      if (one.right && away <= one.right) openRight = true;
+      else if (one.right && away <= one.right + WALK) besideRight = away - one.right;
+      if (away <= one.wide) inside = true;
+      if (one.s - s > one.wide + 1.2 && one.s - s <= one.wide + 4.2) zebra = true;
+    }
+    const tar = deep > 2 ? colours.roadFar : colours.road[band];
+    const edge = Math.max(0.2, deep); // so near to its kerb, a row of the sidewalk of a street that leaves is the kerb: one row at least
+    // To each side: the street that leaves, the sidewalk along it, or the
+    // sidewalk of the road the car is on.
+    if (openLeft) { paint.fillStyle = tar; paint.fillRect(0, y, left, 1); }
+    else if (besideLeft >= 0) { paint.fillStyle = besideLeft < edge ? colours.kerb : colours.walk[band]; paint.fillRect(0, y, left, 1); }
+    else { paint.fillStyle = colours.walk[band]; paint.fillRect(left - walk, y, walk, 1); }
+    if (!openLeft) { paint.fillStyle = colours.kerb; paint.fillRect(left - kerb, y, kerb, 1); }
+    if (openRight) { paint.fillStyle = tar; paint.fillRect(right, y, W - right, 1); }
+    else if (besideRight >= 0) { paint.fillStyle = besideRight < edge ? colours.kerb : colours.walk[band]; paint.fillRect(right, y, W - right, 1); }
+    else { paint.fillStyle = colours.walk[band]; paint.fillRect(right, y, walk, 1); }
+    if (!openRight) { paint.fillStyle = colours.kerb; paint.fillRect(right, y, kerb, 1); }
+    paint.fillStyle = tar;
+    paint.fillRect(left, y, right - left, 1);
+    if (zebra) {
+      // Bars along the road, side by side across it; too far to tell them
+      // apart, one band of the colour they add up to.
+      const bar = 0.45 * scale;
+      if (bar < 1.5) { paint.fillStyle = colours.zebraFar; paint.fillRect(left + 1, y, right - left - 2, 1); }
+      else {
+        paint.fillStyle = colours.white;
+        for (let across = -half + 0.35; across + 0.45 <= half - 0.25; across += 0.9) paint.fillRect(Math.round(middle + across * scale), y, Math.round(bar), 1);
+      }
+      continue;
+    }
+    // The paint on the road: a yellow line between the two directions, a
+    // broken white one between the lanes of a wide street of one direction.
+    if (scale < 1.5 || inside) continue;
+    const line = Math.max(1, Math.round(0.14 * scale));
+    const dash = Math.floor(s / 3) % 2 === 0 || deep > 1.5;
+    if (state.road.direction === 'both') {
+      // Unbroken where the street is wide, with a lane line on each side.
+      if (half >= 5 || dash) { paint.fillStyle = colours.yellow; paint.fillRect(Math.round(middle - line / 2), y, line, 1); }
+      if (half >= 5 && dash) {
+        paint.fillStyle = colours.white;
+        paint.fillRect(Math.round(middle - half / 2 * scale - line / 2), y, line, 1);
+        paint.fillRect(Math.round(middle + half / 2 * scale - line / 2), y, line, 1);
+      }
+    } else if (half >= 3.8 && dash) {
+      paint.fillStyle = colours.white;
+      paint.fillRect(Math.round(middle - line / 2), y, line, 1);
+    }
+  }
+  // The air between the eye and what is far.
+  const haze = paint.createLinearGradient(0, HORIZON, 0, HORIZON + 16);
+  haze.addColorStop(0, 'rgba(' + colours.haze + ', 0.7)');
+  haze.addColorStop(1, 'rgba(' + colours.haze + ', 0)');
+  paint.fillStyle = haze;
+  paint.fillRect(0, HORIZON, W, 16);
+
+  // The buildings beside the way. They are placed again when the way ahead
+  // changes, when more of them arrive and every ten metres driven.
+  const tip = car.path[car.path.length - 1];
+  const mark = Math.floor(car.odo / 10) + ':' + townFetches + ':' + epoch + ':' + car.path.length + ':' + car.end.toFixed(1) + ':' + tip.x.toFixed(1) + ':' + tip.y.toFixed(1);
+  if (mark !== stoodAs) {
+    stoodAs = mark;
+    standing = buildings.size ? World.stand(car.course(), buildings.values(), car.odo - 15, car.odo + REACH + 15, CLEAR, ASIDE) : [];
+  }
+  // Their walls, the far ones first: each from the ground up, in the colour
+  // of its building as the sun lights that wall, with a band of windows for
+  // each floor where the wall is near enough to tell them apart. In the
+  // last metres of what is drawn they come out of the air little by little.
+  const eyeS = car.odo - EYE_BACK, farS = car.odo + REACH;
+  const seen = World.walls(standing, eyeS, eyeAside, eyeS + 1.2, farS, WALL, WALLS);
+  walls = seen.count;
+  for (let k = 0; k < seen.count; k++) {
+    const index = seen.order[k], of = seen.of[index], s1 = seen.s1[index], s2 = seen.s2[index];
+    const down1 = FOCAL * EYE_UP / (s1 - eyeS), down2 = FOCAL * EYE_UP / (s2 - eyeS), scale1 = down1 / EYE_UP, scale2 = down2 / EYE_UP;
+    const x1 = Math.round(W / 2 + (offset(s1) - here - eyeAside + seen.d1[index]) * scale1), x2 = Math.round(W / 2 + (offset(s2) - here - eyeAside + seen.d2[index]) * scale2);
+    if (x1 === x2 || Math.max(x1, x2) <= 0 || Math.min(x1, x2) >= W) continue; // seen from its edge, or out of the picture
+    const ground1 = HORIZON + down1, ground2 = HORIZON + down2;
+    paint.globalAlpha = Math.max(0, Math.min(1, (farS - Math.max(s1, s2)) / 30));
+    paint.fillStyle = colours.tints[of.tint][seen.shade[index]];
+    paint.beginPath();
+    paint.moveTo(x1, ground1);
+    paint.lineTo(x2, ground2);
+    paint.lineTo(x2, ground2 - of.tall * scale2);
+    paint.lineTo(x1, ground1 - of.tall * scale1);
+    paint.fill();
+    if (!of.floors || Math.max(scale1, scale2) * World.FLOOR < 5) continue;
+    const floor = of.tall / of.floors;
+    paint.fillStyle = of.glow ? colours.glow : colours.glass;
+    paint.beginPath();
+    for (let row = 0; row < of.floors; row++) {
+      const low = (row + 0.36) * floor, high = (row + 0.7) * floor;
+      paint.moveTo(x1, ground1 - low * scale1);
+      paint.lineTo(x2, ground2 - low * scale2);
+      paint.lineTo(x2, ground2 - high * scale2);
+      paint.lineTo(x1, ground1 - high * scale1);
+      paint.closePath();
+    }
+    paint.fill();
+  }
+  paint.globalAlpha = 1;
+
+  // The lamps of the street: one every LAMPS metres, on one side and then
+  // on the other, at fixed places of the way, at the far edge of the
+  // sidewalk. The far ones first. A lamp is painted until the car is past
+  // it, and fades in its last metres: so near, it would stand across the
+  // whole picture.
+  const lamp = (s) => {
+    const down = FOCAL * EYE_UP / (s - car.odo + EYE_BACK);
+    if (down < 1.5 || s > car.end) return;
+    const scale = down / EYE_UP, state = car.stretch(s), toLeft = Math.round(s / LAMPS) % 2 === 0;
+    if (crossings.some((one) => (toLeft ? one.left : one.right) && Math.abs(s - one.s) <= (toLeft ? one.left : one.right) + WALK + 2)) return; // a street leaves there
+    const foot = W / 2 + (offset(s) - here - eyeAside + (toLeft ? -1 : 1) * (state.road.half + 1.9)) * scale;
+    const tall = 4.5 * scale, thick = Math.max(1, Math.round(0.14 * scale)), reach = (toLeft ? 1 : -1) * 2 * scale, y = HORIZON + down;
+    paint.globalAlpha = Math.max(0, Math.min(1, (s - car.odo + 1.5) / 7));
+    paint.fillStyle = colours.pole;
+    paint.fillRect(Math.round(foot - thick / 2), Math.round(y - tall), thick, Math.round(tall));
+    paint.fillRect(Math.round(Math.min(foot, foot + reach)), Math.round(y - tall), Math.round(Math.abs(reach)) + thick, thick); // its arm, over the road
+    const head = Math.max(1, Math.round(0.5 * scale));
+    paint.fillStyle = colours.light;
+    paint.fillRect(Math.round(foot + reach - head / 2), Math.round(y - tall + thick), head, Math.max(1, Math.round(head / 2)));
+    paint.globalAlpha = 1;
+  };
+  const firstLamp = Math.ceil((car.odo - 1.5) / LAMPS) * LAMPS;
+  for (let s = firstLamp + Math.floor((car.odo + 170 - firstLamp) / LAMPS) * LAMPS; s >= firstLamp; s -= LAMPS) lamp(s);
+
+  // Boards with an arrow along the outside of every sharp bend: one every
+  // BOARDS metres, at fixed places of the way, where the way turns more
+  // than SHARP. The arrow points to the side the way turns to. The far
+  // ones first; like a lamp, a board fades in its last metres.
+  boards = 0;
+  nearBoard = null;
+  for (let s = Math.floor((car.odo + REACH) / BOARDS) * BOARDS; s > car.odo - 1.5 && s > first + STEP; s -= BOARDS) {
+    const k = Math.round((s - first) / STEP);
+    if (k >= COUNT || s > car.end) continue;
+    const curve = (headings[k + 1] - headings[k - 1]) / (2 * STEP); // to the left, more than zero
+    const down = FOCAL * EYE_UP / (s - car.odo + EYE_BACK), scale = down / EYE_UP, wide = Math.round(BOARD_W * scale), tall = Math.round(BOARD_H * scale);
+    if (Math.abs(curve) < SHARP || wide < 2 || tall < 2) continue;
+    const out = curve > 0 ? 1 : -1; // the outside of a bend to the left is the right of the road
+    const left = Math.round(W / 2 + (offset(s) - here - eyeAside + out * (car.stretch(s).road.half + BOARD_OUT)) * scale - wide / 2), foot = Math.round(HORIZON + down);
+    const up = Math.round(BOARD_UP * scale), thick = Math.max(1, Math.round(0.12 * scale));
+    paint.globalAlpha = Math.max(0, Math.min(1, (s - car.odo + 1.5) / 5));
+    paint.fillStyle = colours.pole;
+    paint.fillRect(left + thick, foot - up, thick, up); // its two posts
+    paint.fillRect(left + wide - 2 * thick, foot - up, thick, up);
+    paint.drawImage(boardPictures[out > 0 ? 'left' : 'right'], left, foot - up - tall, wide, tall);
+    boards++;
+    nearBoard = { left, top: foot - up - tall, wide, tall, ahead: s - car.odo, side: out };
+  }
+  paint.globalAlpha = 1;
+
+  // The car, on the row of the ground it is on. The light of the side it
+  // is about to turn to blinks, as the car says it.
+  const carRow = HORIZON + Math.round(FOCAL * EYE_UP / EYE_BACK), carLeft = Math.round(W / 2 - CAR_W / 2), carTop = carRow - CAR_H + 4;
+  paint.drawImage(carPictures[lean + ':' + braking], carLeft, carTop);
+  const signal = car.signal();
+  if (signal && Math.floor(clock / 330) % 2 === 0) {
+    const [x, y, w, h] = carLights[lean][signal < 0 ? 0 : 1];
+    paint.fillStyle = colours.blink;
+    paint.fillRect(carLeft + x, carTop + y, w, h);
+  }
+  return speed === 0 && !gas && !braking && !signal && Math.abs(swing) < 0.001 && Math.abs(wantedAside - eyeAside) < 0.005;
+}
+
+function paintNothing() {
+  paint.drawImage(sky, AROUND / 2 - W / 2, 0, W, HORIZON, 0, 0, W, HORIZON);
+  paint.fillStyle = colours.far;
+  paint.fillRect(0, HORIZON, W, H - HORIZON);
+}
+
+// --- what is written, and the map ------------------------------------------------
+
+// signs shows the ways out of the next crossing that has more than one, as
+// the car says them: a plate each, from the leftmost to the rightmost, with
+// an arrow turned the way the street leaves, its name, and a mark when it is
+// against its direction; the one the car will take is marked as the current
+// one. The plates are made again only when they change.
+let signed = '';
+function signs(sign) {
+  page.signs.hidden = !sign;
+  if (!sign) { signed = ''; return; }
+  write(page.ahead, (sign.round ? 'Rotatória a ' : 'Cruzamento a ') + Math.max(10, Math.round(sign.meters / 10) * 10) + ' m');
+  page.signs.classList.toggle('late', sign.meters <= tooLate()); // the other ways out fade: there is no choosing them any more
+  const key = JSON.stringify([sign.ways, sign.picked]);
+  if (key === signed) return;
+  signed = key;
+  page.ways.replaceChildren(...sign.ways.map((way, index) => {
+    const plate = document.createElement('li');
+    if (index === sign.picked) plate.setAttribute('aria-current', 'true');
+    // The arrow is drawn pointing up, and turned as the street turns: to the left, against the clock.
+    plate.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1 14 8.5H10.2V15H5.8V8.5H2Z"/></svg><span class="name"></span>';
+    plate.firstChild.style.transform = 'rotate(' + Math.round(-way.turn * 180 / Math.PI) + 'deg)';
+    plate.lastChild.textContent = way.name || 'Rua sem nome';
+    if (way.wrong) plate.insertAdjacentHTML('beforeend', '<span class="against">contramão</span>');
+    return plate;
+  }));
+}
+
+// follow moves the map to the car and turns it to where the car faces: the
+// arrow, which points where the car is going, points up. On a straight way a
+// dozen times a second is enough, and the map is not drawn again for every
+// picture. While the car turns it is, or the map would turn in steps beside
+// a road that turns smoothly.
+let shown = null, followed = -1000;
+function follow(now) {
+  if (!car || nowhere) return;
+  const up = toward(), turning = !shown || Math.abs(up - shown.up) > 0.1;
+  if (!turning && now - followed < 80) return;
+  followed = now;
+  const where = position();
+  if (!turning && Math.abs(where.lat - shown.lat) <= 2e-6 && Math.abs(where.lon - shown.lon) <= 2e-6) return;
+  shown = { ...where, up };
+  mini.jumpTo({ center: [where.lon, where.lat], bearing: up });
+  marker.setLngLat([where.lon, where.lat]);
+  marker.setRotation(up);
+  north.style.transform = 'rotate(' + (-up).toFixed(1) + 'deg)';
+}
+
+// tell writes what there is to say: a dozen times a second is enough.
+let kept = 0, keptAs = '', told = -1000;
+function tell(now) {
+  if (now - told < 80) return;
+  told = now;
+  if (nowhere) return say('Não há rua para carros a até 2 km deste ponto do mapa.');
+  if (!car) return say(failed ? 'O servidor não respondeu. Tentando de novo…' : 'Procurando as ruas em volta…');
+  const at = car.where(), where = position();
+  const name = at.road.name || 'Rua sem nome';
+  if (page.street.textContent && page.street.textContent !== name) {
+    // Onto another street: its name is lit for a moment, from the start each time.
+    page.street.classList.remove('changed');
+    void page.street.offsetWidth;
+    page.street.classList.add('changed');
+  }
+  write(page.street, name);
+  page.wrong.hidden = !at.wrong;
+  write(page.speed, String(Math.round(speed * 3.6)));
+  if (car.blocked && car.end - car.odo < 30) say(failed ? 'O servidor não respondeu. Tentando de novo…' : 'Buscando as ruas à frente…');
+  else say(pressed ? '' : 'Segure a barra de espaço, ou o dedo sobre a imagem, para acelerar. Solte para frear. As setas do teclado escolhem a saída do próximo cruzamento.');
+  signs(car.sign());
+
+  // The address keeps the place: loaded again, the game goes on from there.
+  // It is written every few seconds on the way, and when the car stops.
+  const address = '#lat=' + where.lat.toFixed(6) + '&lon=' + where.lon.toFixed(6);
+  if (address !== keptAs && (speed === 0 ? pressed : now - kept > 3000)) {
+    kept = now;
+    keptAs = address;
+    history.replaceState(null, '', address);
+  }
+  // More roads, before the car comes to the edge of the ones it has.
+  if (askedAt && Math.hypot(at.x - askedAt.x, at.y - askedAt.y) > AGAIN) load(where.lat, where.lon);
+  // And the buildings around it.
+  if (!askingTown && now >= townAfter && (!townAt || Math.hypot(at.x - townAt.x, at.y - townAt.y) > TOWN_AGAIN)) buildingsAround(where.lat, where.lon);
+}
+
+// A picture that would be the same as the last one is not painted: a car
+// that is stopped costs the machine nothing but the asking. A new answer of
+// the server, or the accelerator, starts the painting again.
+let last = 0, same = false, answers = -1, hadCar = false, clock = 0;
+function tick(now) {
+  const seconds = Math.min(0.05, (now - last) / 1000 || 0);
+  last = clock = now;
+  requestAnimationFrame(tick);
+  if (choosing) return; // the map is open: the game waits
+  if (gas || steered || answers !== fetches + townFetches || Boolean(car) !== hadCar) same = false;
+  steered = false;
+  answers = fetches + townFetches;
+  hadCar = Boolean(car);
+  if (!same) same = frame(seconds);
+  follow(now);
+  tell(now);
+}
+
+// For whoever looks from outside the page: what the game is doing.
+window.drive = {
+  state() {
+    const where = position(), at = car ? car.where() : null;
+    return { ...where, speed, gas, braking, facing, fetches, paints, ready: Boolean(car), nowhere, failed, choosing,
+      odo: car ? car.odo : 0, blocked: car ? car.blocked : false, ahead: car ? car.end - car.odo : 0,
+      road: at ? at.road.id : '', name: at ? at.road.name : '', direction: at ? at.road.direction : '', wrong: at ? at.wrong : false,
+      signal: car ? car.signal() : 0, lean, wish: car ? car.wish : 0, target: car && car.target !== null ? car.target - car.odo : null, sign: car ? car.sign() : null,
+      roads: car ? car.net.roads.size : 0, origin: { lat: sheet.lat(0), lon: sheet.lon(0) },
+      buildings: buildings.size, town: townFetches, standing: standing.length, walls, boards, nearBoard };
+  },
+};
+
+load(start.lat, start.lon);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>

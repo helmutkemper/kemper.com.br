@@ -1,0 +1,155 @@
+/* The look of the site, shared by every page.
+
+   One typeface, Archivo, set in three widths: wide for what names the page,
+   regular for what is read, a little narrow for figures. The colours are
+   those of a nautical chart of the coast the map shows: paper, ink, water,
+   and one beacon for what was measured this very moment. */
+
+@font-face {
+  font-family: "Archivo";
+  src: url("/assets/site-fonts/Archivo.woff2") format("woff2");
+  font-weight: 100 900;
+  font-stretch: 62% 125%;
+  font-display: swap;
+}
+
+:root {
+  --paper: #f6f8f7;
+  --sheet: #ffffff;
+  --ink: #10313b;
+  --soft: #4f6a74;
+  --tide: #0b7a85;
+  --beacon: #c98a00;
+  --mist: #d9e2e0;
+  --text: "Archivo", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --measure: 62ch;
+  /* The page is a column of this width in the middle of the window, with
+     this much room at each side when the window is narrower. */
+  --column: 70rem;
+  --gutter: clamp(1.25rem, 5vw, 4rem);
+  --side: max(var(--gutter), calc((100% - var(--column)) / 2 + var(--gutter)));
+}
+
+* { box-sizing: border-box; }
+
+html { background: var(--paper); color: var(--ink); -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  font: 400 1.0625rem/1.6 var(--text);
+  font-stretch: 100%;
+  font-optical-sizing: auto;
+}
+
+a { color: var(--tide); text-decoration-thickness: 1px; text-underline-offset: 0.18em; }
+a:hover { color: var(--ink); }
+:focus-visible { outline: 2px solid var(--tide); outline-offset: 3px; border-radius: 2px; }
+
+/* Figures line up in columns and take a little less room than words. */
+.figure { font-variant-numeric: tabular-nums lining-nums; font-stretch: 88%; font-weight: 600; white-space: nowrap; }
+
+/* --- the strip at the top of every page ---------------------------------- */
+
+.masthead {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; flex-wrap: wrap;
+  padding: 1.1rem var(--side);
+  border-bottom: 1px solid var(--mist);
+}
+.masthead .name { font-weight: 700; font-stretch: 116%; letter-spacing: -0.005em; color: var(--ink); text-decoration: none; }
+.masthead nav { display: flex; gap: 1.4rem; flex-wrap: wrap; font-size: 0.95rem; }
+.masthead nav a { color: var(--soft); text-decoration: none; }
+.masthead nav a:hover, .masthead nav a[aria-current="page"] { color: var(--ink); text-decoration: underline; }
+
+/* --- the home page ---------------------------------------------------------- */
+
+.page { padding: 0 var(--side); }
+
+.opening { padding: clamp(3rem, 9vw, 6.5rem) 0 clamp(2.5rem, 6vw, 4.5rem); border-bottom: 1px solid var(--mist); }
+.opening h1 {
+  margin: 0;
+  max-width: 17ch;
+  font-size: clamp(2.3rem, 6.4vw, 4.6rem);
+  line-height: 1.03;
+  font-weight: 760;
+  font-stretch: 122%;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+/* Who says it, and what he is looking for: right under the headline. */
+.opening .who { margin: clamp(1.3rem, 3vw, 1.9rem) 0 0; max-width: var(--measure); font-size: clamp(1.15rem, 2.2vw, 1.35rem); line-height: 1.45; color: var(--ink); }
+
+/* What the server answered when this page opened. The beacon marks it as
+   measured now, not written beforehand. */
+.live {
+  margin: clamp(1.8rem, 4vw, 2.6rem) 0 0;
+  max-width: var(--measure);
+  padding-left: 1.1rem;
+  border-left: 3px solid var(--beacon);
+  font-size: 1.125rem;
+}
+.live p { margin: 0 0 0.55rem; }
+.live p:last-child { margin-bottom: 0; }
+.live .figure { color: var(--ink); }
+.live .waiting { color: var(--soft); }
+
+.actions { display: flex; align-items: center; gap: 1.6rem; flex-wrap: wrap; margin-top: clamp(1.8rem, 4vw, 2.4rem); }
+.button {
+  display: inline-block; padding: 0.7rem 1.25rem; border-radius: 3px;
+  background: var(--ink); color: var(--paper); text-decoration: none; font-weight: 600; font-stretch: 108%;
+}
+.button:hover { background: var(--tide); color: #fff; }
+
+section { padding: clamp(2.4rem, 5vw, 3.6rem) 0 0; }
+section:last-of-type { padding-bottom: clamp(2.4rem, 5vw, 3.6rem); }
+section > h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.55rem; line-height: 1.2; font-weight: 700; font-stretch: 114%; letter-spacing: -0.012em;
+}
+section > p { max-width: var(--measure); margin: 0.6rem 0; }
+.lead { color: var(--soft); }
+
+/* The demonstrations come in areas: a name, a few lines when there is
+   something to say of the whole area, and its list. */
+.area { margin-top: clamp(2rem, 4.5vw, 2.8rem); }
+.area > h3 { margin: 0 0 0.3rem; font-size: 1.2rem; line-height: 1.25; font-weight: 700; font-stretch: 112%; letter-spacing: -0.008em; }
+.area > p { max-width: var(--measure); margin: 0.6rem 0; }
+.area > .live { margin-top: 1.2rem; }
+.area > .note { margin-top: 1rem; }
+
+/* The demonstrations: a list to be read down, one row each. */
+.demos { list-style: none; margin: 1.4rem 0 0; padding: 0; }
+.demos li {
+  display: grid; grid-template-columns: minmax(11rem, 17rem) minmax(0, 1fr) auto; gap: 0.4rem 2rem; align-items: baseline;
+  padding: 1.05rem 0; border-top: 1px solid var(--mist);
+}
+.demos li:last-child { border-bottom: 1px solid var(--mist); }
+.demos .title { font-weight: 650; font-stretch: 110%; font-size: 1.125rem; }
+.demos a.title { color: var(--ink); }
+.demos a.title:hover { color: var(--tide); }
+.demos .what { color: var(--soft); max-width: 54ch; }
+.demos .state { font-size: 0.9rem; color: var(--soft); white-space: nowrap; }
+.demos .state.ready { color: var(--tide); font-weight: 600; }
+
+/* The technologies, by name: a row of words to be found at a glance, in the
+   weight the names of the demonstrations have. */
+.stack { list-style: none; margin: 1.1rem 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.45rem 1.7rem; }
+.stack li { font-weight: 650; font-stretch: 110%; font-size: 1.125rem; }
+
+/* What was measured, as a table: it is one. */
+.measured { border-collapse: collapse; margin: 1.3rem 0 0.8rem; width: 100%; max-width: 46rem; }
+.measured th, .measured td { text-align: left; padding: 0.6rem 0; border-top: 1px solid var(--mist); vertical-align: baseline; }
+.measured tr:last-child th, .measured tr:last-child td { border-bottom: 1px solid var(--mist); }
+.measured th { font-weight: 400; padding-right: 2rem; }
+.measured td { text-align: right; }
+.note { font-size: 0.92rem; color: var(--soft); max-width: var(--measure); }
+
+.contact { display: flex; gap: 1.8rem; flex-wrap: wrap; margin-top: 1rem; font-size: 1.125rem; }
+
+footer { padding: 2rem var(--side) 3rem; border-top: 1px solid var(--mist); font-size: 0.9rem; color: var(--soft); }
+footer p { margin: 0.2rem 0; max-width: 68ch; }
+
+@media (max-width: 720px) {
+  .demos li { grid-template-columns: 1fr; gap: 0.15rem; }
+  .measured th { padding-right: 1rem; }
+}

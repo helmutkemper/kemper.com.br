@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helmut Kemper, desenvolvedor de software</title>
+<meta name="description" content="Helmut Kemper: 25 anos fazendo software rápido e barato de manter. Desenvolvedor, hoje principalmente em Go. O site é a demonstração, e dá para usar.">
+<!-- What a link to the site shows where it is pasted, as in a message or a post. -->
+<meta property="og:type" content="website">
+<meta property="og:locale" content="pt_BR">
+<meta property="og:title" content="Helmut Kemper, desenvolvedor de software">
+<meta property="og:description" content="25 anos fazendo software rápido e barato de manter. O site é a demonstração, e dá para usar.">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/site-fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+</head>
+<body>
+
+<!-- The texts of this page are meant to be edited by hand, here. What changes
+     by itself is marked with an id and filled in by the script at the end,
+     from what the server answers. -->
+
+<header class="masthead">
+  <a class="name" href="/" aria-current="page">Helmut Kemper</a>
+  <nav aria-label="Seções">
+    <a href="#demonstracoes">Demonstrações</a>
+    <a href="#experiencia">Experiência</a>
+    <a href="#numeros">Números</a>
+    <a href="#contato">Contato</a>
+  </nav>
+</header>
+
+<main class="page">
+  <div class="opening">
+    <h1>25 anos fazendo software rápido e barato de manter.</h1>
+    <p class="who">Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.</p>
+
+    <div class="actions">
+      <a class="button" href="#demonstracoes">Ver as demonstrações</a>
+      <a href="https://www.linkedin.com/in/helmut-kemper">LinkedIn</a>
+      <a href="https://github.com/helmutkemper">Código no GitHub</a>
+    </div>
+  </div>
+
+  <section id="demonstracoes">
+    <h2>Demonstrações</h2>
+    <p class="lead">Tudo roda neste mesmo servidor, e dá para usar agora.</p>
+
+    <div class="area" id="mapas">
+      <h3>Mapas</h3>
+      <p>Tudo aqui roda sem banco de dados. O servidor guarda o mapa em arquivos próprios e procura direto neles: é um serviço a menos para pagar e manter, e a velocidade não sofre.</p>
+
+      <div class="live" aria-live="polite">
+        <p class="waiting" id="waiting">Perguntando ao servidor que entregou esta página…</p>
+        <div class="answer" id="answer" hidden>
+          <p>Este site é um programa só. Ele guarda em disco o mapa do Sul do Brasil, do arquivo <span id="source"></span>: <span class="figure" id="nodes"></span> pontos, <span class="figure" id="ways"></span> ruas e contornos, <span class="figure" id="relations"></span> linhas e conjuntos.</p>
+          <p>Ao abrir esta página ele procurou em volta do Mercado Público de Porto Alegre. Achou <span class="figure" id="money"></span> <span id="money-what"></span> a até 500&nbsp;m, e <span class="figure" id="stops"></span> <span id="stops-what"></span> com <span class="figure" id="routes"></span> <span id="routes-what"></span> a até 200&nbsp;m. As três perguntas levaram <span class="figure" id="millis"></span>, somadas.</p>
+        </div>
+        <p id="offline" hidden>Este site é um programa só, com o mapa do Sul do Brasil em disco. As demonstrações abaixo rodam nele.</p>
+      </div>
+
+      <p class="note" id="por-que-porto-alegre">As demonstrações usam Porto Alegre como referência. O site guarda só o mapa do Sul do Brasil, que é bem menor que o do país inteiro: isso reduz o custo de manter o servidor no ar enquanto procuro emprego. O programa é o mesmo com o Brasil todo, e <a href="#numeros">os números dele</a> estão mais abaixo.</p>
+
+      <ul class="demos">
+        <li>
+          <a class="title" href="/painel/pontos-de-interesse/">Pontos de interesse</a>
+          <span class="what">Farmácias, caixas, hospitais, mercados: escolha o que procurar e até que distância de um ponto do mapa. A página mostra os lugares achados, o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/painel/rota/">Rota</a>
+          <span class="what">Marque dois pontos no mapa e veja o caminho mais rápido de carro entre eles: a distância, o tempo e cada rua do trajeto. A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/painel/na-rota/">Na rota</a>
+          <span class="what">O que há no caminho: marque dois pontos, escolha o que procurar e a que distância da rota, e veja os lugares na ordem em que se passa por eles, com o lado em que ficam. A área da busca pode ser desenhada no mapa. A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/painel/ruas/">Busca de rua</a>
+          <span class="what">Escreva o nome de uma rua, mesmo com erro de digitação, e veja as ruas de nome parecido na parte do mapa que está na tela. Dá para escolher quantos erros cada palavra pode ter. Clique em uma rua para vê-la no mapa. A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/painel/paradas/">Paradas</a>
+          <span class="what">As paradas de ônibus em volta de um ponto do mapa. Clique em uma parada para ver as linhas que passam por ela, e em uma linha para ver o trajeto dela desenhado. A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/painel/onibus/">Ônibus e transporte público</a>
+          <span class="what">Marque dois pontos no mapa e veja as linhas de ônibus que ligam um ao outro sem trocar de ônibus, e em que sentido cada uma passa. Clique em uma linha para ver o trajeto dela desenhado. A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/painel/construcoes/">Construções</a>
+          <span class="what">As casas, os prédios e os galpões em volta de um ponto do mapa, cada um com o contorno desenhado e, quando o mapa diz, o número de andares e a altura. Clique em uma construção para vê-la no mapa. A página mostra o pedido que foi feito, o retorno json e o tempo que o servidor levou.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+        <li>
+          <a class="title" href="/jogo/">Dirigir pelo mapa</a>
+          <span class="what">Um jogo de corrida à moda dos fliperamas de 1986, em que a pista é montada com as ruas do mapa em volta do carro. Dá para dirigir em qualquer lugar que o servidor tenha: o mapa fica no canto da tela e acompanha o carro, as placas mostram as saídas do próximo cruzamento, e as construções ao lado da pista são as do mapa.</span>
+          <span class="state">Em desenvolvimento</span>
+        </li>
+      </ul>
+    </div>
+
+    <div class="area" id="observabilidade">
+      <h3>Observabilidade</h3>
+      <ul class="demos">
+        <li>
+          <a class="title" href="/observabilidade/">O servidor ao vivo</a>
+          <span class="what">O que este servidor respondeu desde que subiu: quantos pedidos cada consulta recebeu, quanto tempo levaram e quantos bytes foram e vieram. Os números se renovam sozinhos, a cada dois segundos. A página mostra o pedido que foi feito e o retorno json.</span>
+          <span class="state ready">Pronta</span>
+        </li>
+      </ul>
+    </div>
+
+    <div class="area" id="hardware">
+      <h3>Hardware</h3>
+      <ul class="demos">
+        <li>
+          <span class="title">Rastreador de veículo</span>
+          <span class="what">Um dia de viagens de carro, visto no mapa: o trajeto, a velocidade em cada trecho e os momentos de freada, curva forte e buraco. Os dados vêm de um coletor montado com um ESP32, GPS, acelerômetro, giroscópio e um leitor OBD2 ligado ao carro.</span>
+          <span class="state">Em desenvolvimento</span>
+        </li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="experiencia">
+    <h2>Experiência</h2>
+    <p class="lead">As tecnologias com que trabalho.</p>
+    <ul class="stack">
+      <li>Go</li>
+      <li>C/C++</li>
+      <li>Microsserviços</li>
+      <li>Teste de caos</li>
+      <li>NATS</li>
+      <li>gRPC</li>
+      <li>Docker</li>
+      <li>ESP32</li>
+    </ul>
+    <p>O histórico de trabalho está no <a href="https://www.linkedin.com/in/helmut-kemper">LinkedIn</a>.</p>
+  </section>
+
+  <section id="numeros">
+    <h2>Números com o Brasil inteiro</h2>
+    <p class="lead">O mesmo programa que roda aqui com o mapa do Sul, medido com o mapa do país todo.</p>
+    <table class="measured">
+      <tr><th scope="row">Pontos do mapa guardados</th><td class="figure">338.597.211</td></tr>
+      <tr><th scope="row">Espaço em disco, com o índice</th><td class="figure">6,78 GB</td></tr>
+      <tr><th scope="row">Achar um ponto pelo seu número</th><td class="figure">109 ns</td></tr>
+      <tr><th scope="row">Achar uma rua, com o traçado</th><td class="figure">614 ns</td></tr>
+      <tr><th scope="row">Ler o arquivo do Brasil e montar tudo</th><td class="figure">49 s</td></tr>
+      <tr><th scope="row">Dizer o que há a 500 m de um ponto</th><td class="figure">menos de 1 ms</td></tr>
+      <tr><th scope="row">Achar o caminho de carro de 5,8 km no Recife</th><td class="figure">43 ms</td></tr>
+    </table>
+    <p class="note">Medidos no meu Mac, com o arquivo do Brasil de novembro de 2026. O método de cada medida está no README do código.</p>
+  </section>
+
+  <section id="contato">
+    <h2>Contato</h2>
+    <p>Procuro uma vaga de desenvolvimento em Go ou de gerência de software.</p>
+    <p class="contact">
+      <a href="https://www.linkedin.com/in/helmut-kemper">LinkedIn</a>
+      <a href="https://github.com/helmutkemper">GitHub</a>
+    </p>
+  </section>
+</main>
+
+<footer>
+  <p>O servidor é escrito em Go, só com a biblioteca padrão, e não usa banco de dados.</p>
+  <p>O mapa é desenhado com MapLibre e Protomaps. Dados do mapa © colaboradores do OpenStreetMap.</p>
+</footer>
+
+<script>
+'use strict';
+
+// The opening of the page is answered by the server itself: what it holds,
+// and three real questions, timed. Without an answer the page says less, and
+// nothing that was not measured. The questions are asked around the Mercado
+// Público of Porto Alegre, the point the demonstrations open at.
+const reference = 'lat=-30.0275&lon=-51.2281';
+const number = (value) => value.toLocaleString('pt-BR');
+const put = (id, text) => { document.getElementById(id).textContent = text; };
+const millis = (value) => value < 0.1 ? 'menos de 0,1 ms' : value.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' ms';
+// count writes how many things a list has and, after it, the name of what
+// was counted. A list that goes on has more than what came.
+const count = (id, list, one, many) => {
+  put(id, (list.more ? 'mais de ' : '') + number(list.data.length));
+  put(id + '-what', list.data.length === 1 ? one : many);
+};
+
+// ask returns the answer of an endpoint under /v1: its list, whether the
+// list goes on, and the time the server says it took, in milliseconds.
+async function ask(address) {
+  const response = await fetch(address);
+  if (!response.ok) throw new Error(address + ': ' + response.status);
+  const took = /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
+  const reply = await response.json();
+  return { data: reply.data, more: Boolean(reply.meta.next), millis: took ? Number(took[1]) : 0 };
+}
+
+(async () => {
+  try {
+    const [dataset, money, stops, lines] = await Promise.all([
+      ask('/v1/dataset'),
+      ask('/v1/places/nearby?' + reference + '&radius=500&categories=atm,bank&limit=100'),
+      ask('/v1/transit/stops/nearby?' + reference + '&radius=200&limit=100'),
+      ask('/v1/transit/lines/nearby?' + reference + '&radius=200&limit=100'),
+    ]);
+    const held = dataset.data[0];
+    put('source', held.source);
+    put('nodes', number(held.nodes));
+    put('ways', number(held.ways));
+    put('relations', number(held.relations));
+    count('money', money, 'caixa eletrônico ou agência', 'caixas eletrônicos e agências');
+    count('stops', stops, 'parada', 'paradas');
+    count('routes', lines, 'linha de ônibus', 'linhas de ônibus');
+    put('millis', millis(money.millis + stops.millis + lines.millis));
+    document.getElementById('waiting').hidden = true;
+    document.getElementById('answer').hidden = false;
+  } catch (error) {
+    document.getElementById('waiting').hidden = true;
+    document.getElementById('offline').hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,39 @@
+# The site on this machine, in containers:
+#
+#   docker compose up --build          then open http://localhost:8080
+#   docker compose down
+#
+# "setup" fetches and builds whatever is missing in the data folder, and ends.
+# "server" starts when setup has ended well.
+#
+# The data folder is the one of the project, ./data/geo: what is already there
+# is used, and a folder that is complete makes setup a matter of a second.
+# The project folder itself is shown to setup, read-only, so that an extract
+# of the South of Brazil lying in it is found and nothing is downloaded.
+#
+#   GEO_DATA=/somewhere/else   another data folder
+#   GEO_PORT=9000              another port on this machine
+#
+# On Linux the programs run as user 65532, which has to be able to write in
+# the data folder: "mkdir -p data/geo && sudo chown 65532 data/geo" before the
+# first run. Docker Desktop, on macOS and Windows, takes care of that itself.
+services:
+  setup:
+    build: .
+    image: portfolio-geo
+    working_dir: /project
+    command: ["geosetup", "-data", "/data"]
+    volumes:
+      - ${GEO_DATA:-./data/geo}:/data
+      - .:/project:ro
+
+  server:
+    image: portfolio-geo
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    ports:
+      - "${GEO_PORT:-8080}:8080"
+    volumes:
+      - ${GEO_DATA:-./data/geo}:/data
+    restart: unless-stopped

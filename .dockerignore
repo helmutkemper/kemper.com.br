@@ -1,0 +1,6 @@
+# Only the code goes to the builder. Everything else stays out, above all the
+# data folder and the extract: gigabytes that the image does not hold.
+*
+!go.mod
+!cmd
+!internal

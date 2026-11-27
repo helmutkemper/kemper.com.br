@@ -1,0 +1,145 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  portfolio-geo demo. One machine that clones the public repository, builds
+  the image, fetches the data and serves the site on port 80. The machine
+  ends itself after a number of hours, and deleting the stack deletes all
+  that the stack created. Used by up.sh, status.sh and down.sh.
+
+Parameters:
+  RepoUrl:
+    Type: String
+    Description: Public repository the machine clones and builds, as an https address.
+    AllowedPattern: '^https://[A-Za-z0-9._/-]+$'
+    ConstraintDescription: an https address with letters, digits, dots, dashes, underscores and slashes only
+  RepoRef:
+    Type: String
+    Default: main
+    Description: Branch or tag to build.
+    AllowedPattern: '^[A-Za-z0-9._/-]+$'
+  InstanceType:
+    Type: String
+    Default: t4g.large
+    Description: >-
+      The machine. 8 GB of memory let the import keep the node store in
+      memory. SystemImage has to be for the same kind of processor; up.sh
+      sees to that.
+    AllowedPattern: '^[a-z0-9-]+\.[a-z0-9]+$'
+  DiskGiB:
+    Type: Number
+    Default: 30
+    MinValue: 20
+    Description: Size of the disk. The data of the whole of Brazil takes 9 GB, that of the South about a fifth; the build of the image another 3.
+  HoursToLive:
+    Type: Number
+    Default: 6
+    MinValue: 1
+    MaxValue: 72
+    Description: The machine shuts down, which terminates it, this many hours after it starts.
+  AllowedCidr:
+    Type: String
+    Default: 0.0.0.0/0
+    Description: Who may open the site. The default is anyone; a.b.c.d/32 is one address.
+    AllowedPattern: '^[0-9]{1,3}(\.[0-9]{1,3}){3}/[0-9]{1,2}$'
+  MapBox:
+    Type: String
+    Default: '-51.35,-30.27,-50.95,-29.85'
+    Description: Region of the map, in degrees, as west,south,east,north. The default is Porto Alegre.
+    AllowedPattern: '^[-0-9.,]+$'
+  SystemImage:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+    Description: >-
+      The newest Amazon Linux 2023, looked up when the stack is created. The
+      name ends in arm64 or x86_64, to match the processor of InstanceType.
+
+Resources:
+  # In the default network of the account, as the machine is: nothing but
+  # port 80 comes in. There is no SSH; what the machine does is read from its
+  # console output (status.sh).
+  WebAccess:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: portfolio-geo demo - the site, on port 80
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref AllowedCidr
+
+  Machine:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref SystemImage
+      InstanceType: !Ref InstanceType
+      SecurityGroupIds:
+        - !GetAtt WebAccess.GroupId
+      # A shutdown from inside ends the machine for good, disk included,
+      # instead of leaving it stopped and its disk billed.
+      InstanceInitiatedShutdownBehavior: terminate
+      BlockDeviceMappings:
+        - DeviceName: /dev/xvda
+          Ebs:
+            VolumeSize: !Ref DiskGiB
+            VolumeType: gp3
+            DeleteOnTermination: true
+      PropagateTagsToVolumeOnCreation: true
+      MetadataOptions:
+        HttpTokens: required
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          # Runs once, as root, when the machine first starts. Everything it
+          # prints also goes to the console of the machine, where status.sh
+          # reads it from the outside.
+          exec > >(tee -a /var/log/portfolio-geo.log /dev/console) 2>&1
+          set -euo pipefail
+          say() { echo "portfolio-geo: $(date -u +%H:%M:%S) $*"; }
+          say "start"
+
+          # First of all, the end: whatever happens below, and even if nobody
+          # deletes the stack, the machine stops costing after this long.
+          shutdown -h +$((${HoursToLive} * 60))
+          say "this machine ends itself in ${HoursToLive} hours"
+          # And sooner if what follows fails: a machine without the site is
+          # of no use, and half an hour is enough to read here what happened.
+          trap 'say "failed: this machine ends itself in 30 minutes"; shutdown -c || true; shutdown -h +30' ERR
+
+          # Right after the first start the package manager may be busy.
+          for attempt in 1 2 3 4 5 6; do
+            if dnf install -y docker git; then break; fi
+            say "packages: attempt $attempt failed, trying again"
+            sleep 10
+          done
+          systemctl enable --now docker
+
+          say "cloning ${RepoUrl} at ${RepoRef}"
+          git clone --depth 1 --branch "${RepoRef}" "${RepoUrl}" /opt/portfolio
+          cd /opt/portfolio
+          say "building the image"
+          docker build -t portfolio-geo .
+
+          # The data folder belongs to the user the programs run as.
+          mkdir -p /var/lib/geo
+          chown 65532:65532 /var/lib/geo
+          say "fetching and building the data"
+          if ! docker run --rm -v /var/lib/geo:/data portfolio-geo geosetup -data /data -bbox "${MapBox}"; then
+            # Without the map of the city the site still works, drawing its
+            # map from the internet. Without the stores there is no site,
+            # and this second run fails too, which stops the script.
+            say "setup failed: trying again without the map"
+            docker run --rm -v /var/lib/geo:/data portfolio-geo geosetup -data /data -no-map
+          fi
+
+          docker run -d --name geoserver --restart unless-stopped -p 80:8080 -v /var/lib/geo:/data portfolio-geo
+          say "serving on port 80"
+
+Outputs:
+  Url:
+    Description: The site, once the machine has finished preparing it.
+    Value: !Sub 'http://${Machine.PublicIp}/'
+  InstanceId:
+    Description: The machine.
+    Value: !Ref Machine

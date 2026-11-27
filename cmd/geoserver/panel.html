@@ -1,0 +1,1398 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Painel da API, por Helmut Kemper</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="preload" href="/assets/site-fonts/Archivo.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/assets/site.css">
+<link href="/assets/maplibre-gl.css" rel="stylesheet">
+<script src="/assets/maplibre-gl.js"></script>
+<script src="/assets/pmtiles.js"></script>
+<style>
+  /* The colours and the typeface come from the stylesheet of the site; here
+     is what only this page has. Requests and answers are shown as they go
+     over the wire, in a face where every letter has the same width. */
+  :root { --line: var(--mist); --code: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace; --bad: #a3261d; }
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; }
+  .masthead { padding: 0.7rem 1.1rem; background: var(--paper); }
+  #app { flex: 1; min-height: 0; display: flex; }
+  #map { flex: 1; min-width: 0; }
+  .maplibregl-map { font-family: var(--text); }
+  /* No room above the first line of the panel: what is pinned to its top
+     (see .readout) has to touch the edge, or the list shows through. */
+  #panel { width: 430px; overflow-y: auto; padding: 0 18px 28px; border-left: 1px solid var(--line); background: var(--sheet); font-size: 0.875rem; line-height: 1.45; }
+  h1 { font-size: 1.2rem; line-height: 1.2; margin: 16px 0 4px; font-weight: 700; font-stretch: 112%; letter-spacing: -0.01em; }
+  h2 { font-size: 0.8125rem; margin: 20px 0 6px; font-weight: 600; color: var(--soft); }
+  p { margin: 4px 0; }
+  .soft { color: var(--soft); }
+  .small { font-size: 0.75rem; }
+  code, .code { font-family: var(--code); font-size: 0.8125rem; }
+
+  /* The endpoints: one row each, the one in use marked at its left. */
+  .endpoints { display: grid; margin: 0; }
+  .endpoints button { display: grid; grid-template-columns: 7.2rem 1fr; gap: 8px; align-items: baseline; text-align: left; padding: 7px 8px; border: 0;
+    border-bottom: 1px solid var(--line); border-left: 3px solid transparent; background: none; font: inherit; color: var(--soft); cursor: pointer; }
+  .endpoints button:hover { color: var(--ink); }
+  .endpoints button[aria-pressed="true"] { border-left-color: var(--tide); color: var(--ink); background: var(--paper); }
+  .endpoints .title { font-weight: 600; }
+  .question { margin: 10px 0 0; font-weight: 600; }
+
+  /* The parameters: name, value, and what the value may be. */
+  .field { display: grid; grid-template-columns: 5.2rem 7.6rem 1fr; gap: 2px 10px; align-items: baseline; padding: 4px 0 4px 8px; border-left: 3px solid transparent; }
+  .field label, .field .name { font-family: var(--code); font-size: 0.8125rem; }
+  .field input[type="text"] { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--ink); font: 0.8125rem var(--code); }
+  .field .hint { color: var(--soft); font-size: 0.75rem; }
+  .field .checks, .field .checks + .hint { grid-column: 2 / -1; }
+  .field.wrong { border-left-color: var(--bad); }
+  .field.wrong input[type="text"], .field.wrong textarea { border-color: var(--bad); }
+  .field textarea { grid-column: 2 / -1; width: 100%; height: 4.2rem; padding: 4px 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--ink); font: 0.75rem/1.4 var(--code); resize: vertical; }
+  .field textarea + .hint { grid-column: 2 / -1; }
+  .field.wide input[type="text"], .field.wide .hint { grid-column: 2 / -1; }
+  .field input[readonly] { border-style: dashed; background: transparent; color: var(--soft); }
+  .extra { display: flex; gap: 6px; align-items: baseline; padding: 6px 0 0 11px; font-size: 0.8125rem; }
+  .extra label { cursor: pointer; }
+  .checks { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 10px; }
+  .checks label { font-family: var(--text); font-size: 0.8125rem; display: flex; gap: 6px; align-items: baseline; cursor: pointer; }
+  .plain { border: 0; background: none; padding: 0; font: inherit; color: var(--tide); text-decoration: underline; text-underline-offset: 0.18em; cursor: pointer; }
+  .plain:hover { color: var(--ink); }
+  /* Which of the points of a question a click on the map sets: a button for
+     each, side by side, the one chosen marked. */
+  .choose { display: flex; gap: 6px; margin: 8px 0 0 11px; }
+  .choose button { flex: 1; padding: 7px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--soft); font: inherit; cursor: pointer; }
+  .choose button:hover { color: var(--ink); }
+  .choose button[aria-pressed="true"] { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); background: var(--sheet); color: var(--ink); font-weight: 600; }
+  .choose + p { margin: 4px 0 6px 11px; }
+  .actions { display: flex; gap: 14px; align-items: center; margin-top: 10px; padding-left: 11px; }
+  .send { padding: 6px 16px; border: 0; border-radius: 3px; background: var(--ink); color: var(--paper); font: inherit; font-weight: 600; cursor: pointer; }
+  .send:hover { background: var(--tide); }
+
+  /* What was sent and what was measured. The beacon marks what was measured
+     this very moment, as on the home page. */
+  .sent { margin: 0; padding: 7px 9px; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; overflow-wrap: anywhere; }
+  .sent a { color: var(--ink); text-decoration: none; }
+  .sent a[href]:hover { text-decoration: underline; }
+  #body { max-height: 9rem; margin-top: -1px; }
+  #first-note { margin: 3px 0 8px; }
+  #body:empty { display: none; }
+  .measured-now { padding-left: 10px; border-left: 3px solid var(--beacon); }
+  .measured-now.bad { border-left-color: var(--bad); }
+  .measured-now .status { font-size: 1.25rem; font-weight: 700; font-stretch: 88%; font-variant-numeric: tabular-nums; margin-right: 6px; }
+  .measured-now.bad .status, .failure { color: var(--bad); }
+  .failure:empty { display: none; }
+  /* What the last request got stays in sight while the form above it or the
+     answer below it is scrolled. */
+  .readout { position: sticky; top: 0; z-index: 1; margin: 6px -18px 0; padding: 8px 18px; background: var(--sheet); border-bottom: 1px solid var(--line); }
+
+  /* The answer as rows: what was measured, what the thing is called, and
+     the rest of what it says about itself. A list inside a thing (the
+     streets of a route) is a list of the same rows, set in a little. */
+  ol { list-style: none; margin: 4px 0 0; padding: 0; }
+  ol li { display: grid; grid-template-columns: 3.6rem 1fr; gap: 0 10px; padding: 5px 0; border-top: 1px solid var(--line); }
+  #items > li:last-child { border-bottom: 1px solid var(--line); }
+  ol li.shown { cursor: pointer; }
+  ol li.shown:hover .what { color: var(--tide); }
+  ol .measure { text-align: right; font-variant-numeric: tabular-nums; font-stretch: 88%; font-weight: 600; white-space: nowrap; }
+  ol .what { font-weight: 600; overflow-wrap: anywhere; }
+  ol .about { grid-column: 2; color: var(--soft); font-size: 0.75rem; overflow-wrap: anywhere; }
+  ol li.nameless .what, ol li.nameless .about, ol li.group > * { grid-column: 1 / -1; }
+  ol li.group { padding: 5px 0 0 12px; }
+  ol.sub { margin: 2px 0 0; }
+  /* The row that was clicked to ask more about it, and what came of it. */
+  ol li.chosen { box-shadow: inset 3px 0 0 var(--tide); padding-left: 8px; }
+  ol li.chosen .what { color: var(--tide); }
+  ol li.follow { padding-bottom: 6px; }
+  ol li.follow .asked { display: block; font-size: 0.6875rem; overflow-wrap: anywhere; }
+  ol li.follow .asked a { color: var(--soft); }
+
+  pre { margin: 4px 0 0; padding: 9px; max-height: 26rem; overflow: auto; background: var(--paper); border: 1px solid var(--line); border-radius: 3px; font: 0.75rem/1.5 var(--code); white-space: pre; tab-size: 2; }
+  .attribution { margin-top: 22px; padding-top: 10px; border-top: 1px solid var(--line); }
+
+  /* A marker is a point of no size, which the map library moves around with
+     a transform of its own; the drop hangs above it, with its tip on the
+     point. The drop is a square with three round corners turned 45 degrees,
+     and the letter in it is turned back. */
+  .marker { width: 0; height: 0; cursor: grab; }
+  .pin { position: absolute; left: -13px; top: -32px; width: 26px; height: 26px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg);
+         background: var(--ink); border: 2px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.4); }
+  .pin span { display: block; transform: rotate(45deg); color: #fff; font-weight: 700; font-size: 0.75rem; text-align: center; line-height: 22px; }
+  .pin span:empty { width: 8px; height: 8px; margin: 7px; border-radius: 50%; background: #fff; }
+
+  /* Over the middle of the map: what was asked about the thing that was
+     clicked, as a list to choose from. And, at the top of the map, what the
+     line drawn on it is. */
+  .sheet { position: absolute; z-index: 5; left: 50%; top: 50%; transform: translate(-50%, -50%); display: flex; flex-direction: column;
+    width: min(27rem, calc(100% - 24px)); max-height: min(32rem, calc(100% - 24px)); padding: 14px 0 6px;
+    background: var(--sheet); color: var(--ink); border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 10px 34px rgba(16, 49, 59, .28);
+    font: 0.875rem/1.45 var(--text); }
+  .sheet[hidden], .caption[hidden] { display: none; }
+  .sheet p { margin: 0; padding: 0 52px 0 18px; }
+  .sheet .name { font-size: 1.0625rem; font-weight: 700; line-height: 1.25; }
+  .sheet .heading { margin-top: 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 0.8125rem; font-weight: 600; color: var(--soft); }
+  .sheet .said { padding: 12px 18px 8px; }
+  .sheet .said:empty { display: none; }
+  .sheet .close { position: absolute; right: 10px; top: 10px; width: 32px; height: 32px; border: 1px solid var(--line); border-radius: 3px; background: var(--paper); color: var(--ink); font: 1.125rem/1 var(--text); cursor: pointer; }
+  .sheet .close:hover { border-color: var(--ink); }
+  .sheet ol { margin: 0; padding: 0; overflow-y: auto; }
+  .sheet ol li { grid-template-columns: 4.2rem 1fr; padding: 8px 18px; border-top: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .sheet ol li:last-child { border-bottom: 0; }
+  .sheet ol li:hover, .sheet ol li:focus-visible { background: var(--paper); }
+  .sheet ol li:hover .what { color: var(--tide); }
+  .sheet ol .measure { text-align: left; font-size: 1rem; white-space: normal; overflow-wrap: anywhere; }
+  .caption { position: absolute; z-index: 4; left: 50%; top: 10px; transform: translateX(-50%); max-width: calc(100% - 120px); margin: 0; padding: 6px 12px;
+    background: var(--sheet); color: var(--ink); border: 1px solid var(--line); border-left: 4px solid #0b7a85; border-radius: 3px; box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+    font: 600 0.8125rem/1.35 var(--text); text-align: center; }
+  .caption button { margin-left: 10px; font-weight: 400; }
+  .caption button[hidden] { display: none; }
+
+  @media (max-width: 760px) { #app { flex-direction: column; } #map { flex: none; height: 45%; } #panel { width: auto; border-left: 0; border-top: 1px solid var(--line); } }
+</style>
+</head>
+<body>
+<header class="masthead">
+  <a class="name" href="/">Helmut Kemper</a>
+  <nav aria-label="Site">
+    <a href="/#demonstracoes">Demonstrações</a>
+    <a href="/painel/" aria-current="page">Painel da API</a>
+  </nav>
+</header>
+<div id="app">
+  <div id="map"></div>
+  <aside id="panel">
+    <h1>Painel da API</h1>
+    <p class="soft" id="about">Monte um pedido e veja o que o servidor responde: o retorno json, em quanto tempo e onde fica no mapa.</p>
+
+    <div class="readout">
+      <div class="measured-now" id="measured">
+        <p><span class="status" id="status">…</span> <span class="soft" id="timing"></span></p>
+        <p class="failure" id="failure"></p>
+      </div>
+    </div>
+
+    <div class="endpoints" id="endpoints"></div>
+    <p class="question" id="question"></p>
+
+    <form id="request" novalidate>
+      <div id="fields"></div>
+      <div class="actions">
+        <button class="send" type="submit">Enviar</button>
+        <button class="plain small" type="button" id="reset">valores do começo</button>
+      </div>
+    </form>
+
+    <h2>Pedido</h2>
+    <p class="sent code" id="first" hidden>GET <a id="first-address" target="_blank" rel="noopener"></a></p>
+    <p class="soft small" id="first-note" hidden>A linha da rota que essa resposta traz vai no pedido abaixo.</p>
+    <p class="sent code"><span id="method"></span> <a id="address" target="_blank" rel="noopener"></a></p>
+    <pre id="body"></pre>
+    <p class="small"><button class="plain" type="button" id="copy">copiar o endereço completo</button> <span class="soft" id="copied"></span></p>
+
+    <h2>Resposta</h2>
+    <p class="small" id="pages"></p>
+    <ol id="items"></ol>
+
+    <h2>Retorno json</h2>
+    <p class="small"><button class="plain" type="button" id="copy-text">copiar o retorno json</button> <span class="soft" id="copied-text"></span></p>
+    <pre id="raw"></pre>
+
+    <p class="attribution soft small">Dados © colaboradores do OpenStreetMap: a resposta é o que o mapa sabe, e ele não sabe tudo.</p>
+  </aside>
+</div>
+<script>
+'use strict';
+
+// The endpoints this panel can ask. To add one, describe it here: the page
+// draws its form from the fields and its answer from the form every answer
+// of /v1 has (see show). What a field is called here is what it is called in
+// the request. The points are the pairs of fields that are a position: each
+// gets a marker on the map, and a click on the map sets one of them. A field
+// called radius that has a fallback is drawn as a circle around each point;
+// the fallback is what the server uses when the field is left out. (The
+// radius of a question about a line is around the line, and has none.)
+//
+// An endpoint asked with POST takes its fields in a JSON object: a field of
+// kind 'number' goes as a number, 'categories' as a list, 'line' as the list
+// of pairs it is written as, and any other as text. Its outline, if it has
+// one, is the endpoint that gives the area the question looks in, for the
+// same line and radius: the panel can ask it too, and draw the area, when
+// the box that says so is ticked. The box stands before the field named in
+// outlineBefore, or before every field.
+//
+// An endpoint with a follow goes on from its answer: a click on one of its
+// rows asks what the follow says about that thing, and lists the answer
+// under the row. The answer of a follow can have a follow too. What such an
+// answer has to draw, a line, is drawn on the map in place of the last one.
+// A follow with a sheet also shows its answer over the middle of the map, as
+// a list to choose from, each item written as the sheet says (a mark, what
+// it is, and something about it); a click on one closes the list and is a
+// click on its row. A follow with a caption says, at the top of the map,
+// what its line is.
+//
+// An endpoint with a sheet of its own has its answer listed over the middle
+// of the map every time it comes: the lines of buses between two points are
+// chosen there. The sheet says what the list is (name, about), how each item
+// is written (item) and what to say when there is none; closed, it leaves
+// at the top of the map how many items there are and a way to open it again.
+//
+// An endpoint with a route takes its line from GET /v1/routes: the fields
+// the route names are sent there, the line of the answer goes in the body as
+// "line", and the other fields go with it.
+// What a click on a bus line asks: the way it takes, to be drawn on the map.
+const wayOfLine = { title: 'O trajeto desta linha', none: 'O mapa não tem o trajeto desta linha.',
+  address: (line) => '/v1/transit/lines/path?id=' + encodeURIComponent(line.id),
+  caption: (line) => [line.ref, line.name].filter(Boolean).join(' · ') || line.id };
+
+const endpoints = [
+  { id: 'places.nearby', title: 'Proximidade', method: 'GET', path: '/v1/places/nearby',
+    question: 'Que lugares destas categorias ficam a até tantos metros deste ponto?',
+    fields: [
+      { name: 'lat', hint: 'graus; clique no mapa ou arraste o marcador' },
+      { name: 'lon', hint: 'graus' },
+      { name: 'radius', hint: 'metros, de 1 a 5000; sem ele, 300', fallback: 300 },
+      { name: 'categories', kind: 'categories', hint: 'ao menos uma' },
+      { name: 'limit', hint: 'lugares, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'lat', lon: 'lon', letter: '' }],
+    // Where the page opens: the Mercado Público of Porto Alegre.
+    start: { lat: '-30.0275', lon: '-51.2281', radius: '500', categories: 'pharmacy,restaurant,bank', limit: '20', after: '' } },
+  { id: 'routes', title: 'Rota', method: 'GET', path: '/v1/routes',
+    question: 'Qual o caminho de um ponto ao outro?',
+    fields: [
+      { name: 'from_lat', hint: 'graus; o ponto A' },
+      { name: 'from_lon', hint: 'graus' },
+      { name: 'to_lat', hint: 'graus; o ponto B' },
+      { name: 'to_lon', hint: 'graus' },
+      { name: 'mode', hint: 'car; sem ele, car' },
+    ],
+    points: [{ lat: 'from_lat', lon: 'from_lon', letter: 'A' }, { lat: 'to_lat', lon: 'to_lon', letter: 'B' }],
+    // From the Mercado Público, in the centre of Porto Alegre, to the side of
+    // the Beira-Rio stadium on Avenida Padre Cacique, in the south.
+    start: { from_lat: '-30.0275', from_lon: '-51.2281', to_lat: '-30.0647', to_lon: '-51.2335', mode: 'car' } },
+  { id: 'places.along', title: 'Na rota', method: 'POST', path: '/v1/places/along', outline: '/v1/corridors',
+    question: 'Que lugares destas categorias ficam a até tantos metros desta linha?',
+    fields: [
+      { name: 'line', kind: 'line', hint: 'pares [lon, lat], como /v1/routes devolve' },
+      { name: 'radius', kind: 'number', hint: 'metros para cada lado, de 10 a 500; sem ele, 50' },
+      { name: 'categories', kind: 'categories', hint: 'ao menos uma' },
+      { name: 'limit', kind: 'number', hint: 'lugares, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [],
+    start: { line: '', radius: '50', categories: 'fuel,restaurant,pharmacy', limit: '20', after: '' } },
+  { id: 'places.along.route', title: 'Na rota', method: 'POST', path: '/v1/places/along', outline: '/v1/corridors', outlineBefore: 'radius',
+    question: 'Que lugares destas categorias ficam a até tantos metros do caminho de um ponto ao outro?',
+    route: ['from_lat', 'from_lon', 'to_lat', 'to_lon', 'mode'],
+    fields: [
+      { name: 'from_lat', hint: 'graus; o ponto A' },
+      { name: 'from_lon', hint: 'graus' },
+      { name: 'to_lat', hint: 'graus; o ponto B' },
+      { name: 'to_lon', hint: 'graus' },
+      { name: 'mode', hint: 'car; sem ele, car' },
+      { name: 'radius', kind: 'number', hint: 'metros para cada lado, de 10 a 500; sem ele, 50' },
+      { name: 'categories', kind: 'categories', hint: 'ao menos uma' },
+      { name: 'limit', kind: 'number', hint: 'lugares, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'from_lat', lon: 'from_lon', letter: 'A' }, { lat: 'to_lat', lon: 'to_lon', letter: 'B' }],
+    start: { from_lat: '-30.0275', from_lon: '-51.2281', to_lat: '-30.0647', to_lon: '-51.2335', mode: 'car',
+      radius: '50', categories: 'fuel,restaurant,pharmacy', limit: '20', after: '' } },
+  { id: 'corridors', title: 'Faixa', method: 'POST', path: '/v1/corridors',
+    question: 'Que área fica a até tantos metros desta linha?',
+    fields: [
+      { name: 'line', kind: 'line', hint: 'pares [lon, lat], como /v1/routes devolve' },
+      { name: 'radius', kind: 'number', hint: 'metros para cada lado, de 10 a 500; sem ele, 50' },
+    ],
+    points: [],
+    start: { line: '', radius: '50' } },
+  { id: 'streets.search', title: 'Busca de rua', method: 'GET', path: '/v1/streets/search',
+    question: 'Que ruas desta parte do mapa têm um nome parecido com este?',
+    fields: [
+      { name: 'name', wide: true, hint: 'o nome da rua, ou algumas palavras dele' },
+      { name: 'typos', hint: 'erros de digitação aceitos em cada palavra, de 0 a 2; sem ele, 1' },
+      { name: 'south', kind: 'sight', hint: 'graus; a parte do mapa que está na tela' },
+      { name: 'west', kind: 'sight', hint: 'graus' },
+      { name: 'north', kind: 'sight', hint: 'graus' },
+      { name: 'east', kind: 'sight', hint: 'graus' },
+      { name: 'limit', hint: 'ruas, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [],
+    // Rua dos Andradas, by the Mercado Público of Porto Alegre, typed with a
+    // wrong letter and a word missing.
+    start: { name: 'rua andrades', typos: '1', south: '', west: '', north: '', east: '', limit: '20', after: '' } },
+  { id: 'roads.nearby', title: 'Malha de ruas', method: 'GET', path: '/v1/roads/nearby',
+    question: 'Por que ruas um carro pode andar a até tantos metros deste ponto?',
+    fields: [
+      { name: 'lat', hint: 'graus; clique no mapa ou arraste o marcador' },
+      { name: 'lon', hint: 'graus' },
+      { name: 'radius', hint: 'metros, de 1 a 2000; sem ele, 300', fallback: 300 },
+      { name: 'limit', hint: 'ruas, de 1 a 1000; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'lat', lon: 'lon', letter: '' }],
+    // The streets around the Mercado Público of Porto Alegre: a hundred of
+    // them at a time, so that the net of the centre shows on the map.
+    start: { lat: '-30.0275', lon: '-51.2281', radius: '300', limit: '100', after: '' } },
+  { id: 'buildings.nearby', title: 'Construções', method: 'GET', path: '/v1/buildings/nearby',
+    question: 'Que construções ficam a até tantos metros deste ponto?',
+    fields: [
+      { name: 'lat', hint: 'graus; clique no mapa ou arraste o marcador' },
+      { name: 'lon', hint: 'graus' },
+      { name: 'radius', hint: 'metros, de 1 a 1000; sem ele, 300', fallback: 300 },
+      { name: 'limit', hint: 'construções, de 1 a 1000; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'lat', lon: 'lon', letter: '' }],
+    // The buildings around the Mercado Público of Porto Alegre: a hundred
+    // of them at a time, so that the blocks of the centre show on the map.
+    start: { lat: '-30.0275', lon: '-51.2281', radius: '150', limit: '100', after: '' } },
+  { id: 'transit.stops.nearby', title: 'Paradas', method: 'GET', path: '/v1/transit/stops/nearby',
+    question: 'Que paradas de ônibus ficam a até tantos metros deste ponto?',
+    fields: [
+      { name: 'lat', hint: 'graus; clique no mapa ou arraste o marcador' },
+      { name: 'lon', hint: 'graus' },
+      { name: 'radius', hint: 'metros, de 1 a 2000; sem ele, 200', fallback: 200 },
+      { name: 'limit', hint: 'paradas, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'lat', lon: 'lon', letter: '' }],
+    follow: { title: 'Linhas que passam a até 50 m desta parada', none: 'Nenhuma linha de ônibus passa a até 50 m desta parada.',
+      address: (stop) => '/v1/transit/lines/nearby?lat=' + stop.at.lat + '&lon=' + stop.at.lon + '&radius=50&limit=100',
+      sheet: (line) => ({ mark: line.ref, what: line.name || 'sem nome', about: line.network }),
+      follow: wayOfLine },
+    start: { lat: '-30.0275', lon: '-51.2281', radius: '300', limit: '20', after: '' } },
+  { id: 'transit.lines.nearby', title: 'Linhas', method: 'GET', path: '/v1/transit/lines/nearby',
+    question: 'Que linhas de ônibus passam a até tantos metros deste ponto?',
+    fields: [
+      { name: 'lat', hint: 'graus; clique no mapa ou arraste o marcador' },
+      { name: 'lon', hint: 'graus' },
+      { name: 'radius', hint: 'metros, de 1 a 2000; sem ele, 200', fallback: 200 },
+      { name: 'limit', hint: 'linhas, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'lat', lon: 'lon', letter: '' }],
+    start: { lat: '-30.0275', lon: '-51.2281', radius: '200', limit: '20', after: '' } },
+  { id: 'transit.connections', title: 'Ligações', method: 'GET', path: '/v1/transit/connections',
+    question: 'Que linhas de ônibus ligam estes dois pontos, sem trocar de ônibus?',
+    fields: [
+      { name: 'from_lat', hint: 'graus; o ponto A' },
+      { name: 'from_lon', hint: 'graus' },
+      { name: 'to_lat', hint: 'graus; o ponto B' },
+      { name: 'to_lon', hint: 'graus' },
+      { name: 'radius', hint: 'metros de cada ponto, de 1 a 2000; sem ele, 200', fallback: 200 },
+      { name: 'limit', hint: 'linhas, de 1 a 100; sem ele, 20' },
+      { name: 'after', hint: 'o next da resposta anterior' },
+    ],
+    points: [{ lat: 'from_lat', lon: 'from_lon', letter: 'A' }, { lat: 'to_lat', lon: 'to_lon', letter: 'B' }],
+    follow: wayOfLine,
+    sheet: { name: 'Ônibus entre A e B', none: 'Nenhuma linha de ônibus liga os dois pontos sem trocar de ônibus.',
+      about: (held) => 'Linhas que passam a até ' + (held.radius || 200) + ' m dos dois pontos',
+      count: (items) => items === 1 ? '1 linha' : items + ' linhas', again: 'ver as linhas',
+      item: (found) => ({ mark: found.transitLine.ref, what: found.transitLine.name || 'sem nome', about: [found.transitLine.network,
+        { forth: 'de A para B', back: 'de B para A', both: 'nos dois sentidos, ou o mapa não diz qual' }[found.direction]].filter(Boolean).join(' · ') }) },
+    // Two bus stops of Porto Alegre that the map knows well, 3.1 km apart: one
+    // some 450 m south of the Mercado Público, the other further south, with
+    // eleven lines passing by both. (No line passes within 200 m of both the
+    // Mercado and the Beira-Rio, where the route by car goes.)
+    start: { from_lat: '-30.031517', from_lon: '-51.2280538', to_lat: '-30.0596265', to_lon: '-51.2286771', radius: '200', limit: '20', after: '' } },
+  { id: 'categories', title: 'Categorias', method: 'GET', path: '/v1/categories',
+    question: 'Que tipos de lugar posso procurar?', fields: [], points: [], start: {} },
+  { id: 'dataset', title: 'Dados', method: 'GET', path: '/v1/dataset',
+    question: 'De que dados este servidor responde?', fields: [], points: [], start: {} },
+];
+
+// The pages this file is served as, by address. A page says what it is for
+// and shows the endpoints it names; one that names several has a list to
+// choose from. The server has to know each address too:
+// panelPages, in main.go.
+const pages = {
+  '/painel/': { title: 'Painel da API',
+    shows: ['places.nearby', 'routes', 'places.along', 'corridors', 'transit.stops.nearby', 'transit.lines.nearby', 'transit.connections', 'categories', 'dataset'],
+    about: 'Monte um pedido e veja o que o servidor responde: o retorno json, em quanto tempo e onde fica no mapa.' },
+  '/painel/pontos-de-interesse/': { title: 'Pontos de interesse', shows: ['places.nearby'],
+    about: 'Farmácias, caixas, hospitais, mercados: escolha o que procurar e até que distância. Um clique no mapa muda o ponto, e o marcador também pode ser arrastado.' },
+  '/painel/rota/': { title: 'Rota', shows: ['routes'],
+    about: 'O caminho mais rápido de carro entre dois pontos: a distância, o tempo e as ruas do trajeto, uma a uma. Escolha, nos dois botões, qual dos pontos o clique no mapa marca.' },
+  '/painel/faixa/': { title: 'Faixa', shows: ['corridors'],
+    about: 'A área que fica a até tantos metros de uma linha: no mapa, o contorno vermelho em volta dela. A linha do começo é a de uma rota de exemplo; outra pode ser colada no campo, em pares [lon, lat].' },
+  '/painel/na-rota/': { title: 'Na rota', shows: ['places.along.route'],
+    about: 'O que há no caminho: os lugares das categorias escolhidas que ficam a até tantos metros da rota de carro entre dois pontos, na ordem em que se passa por eles. Escolha, nos dois botões, qual dos pontos o clique no mapa marca.' },
+  '/painel/ruas/': { title: 'Busca de rua', shows: ['streets.search'],
+    about: 'Procura uma rua pelo nome na parte do mapa que está na tela, mesmo com erros de digitação. Maiúsculas, acentos e pontuação não contam, as palavras podem vir em qualquer ordem e nem todas precisam ser escritas. Em typos fica quantos erros cada palavra pode ter: uma letra a mais, a menos, trocada, ou duas vizinhas invertidas. Palavras de até 2 letras não aceitam erro, e as de 3 a 5, um só. Clique em uma rua da lista para vê-la no mapa.' },
+  '/painel/malha/': { title: 'Malha de ruas', shows: ['roads.nearby'],
+    about: 'As ruas por onde um carro pode andar a até tantos metros de um ponto, da mais próxima para a mais distante. Cada rua vem inteira, mesmo a parte que fica fora do raio, com o traçado, o tipo e o sentido. Em direction, both é mão dupla, forward é mão única no sentido em que a linha vem escrita, e backward, mão única no sentido contrário. Duas ruas se encontram onde as linhas delas têm um ponto igual. Clique em uma rua da lista para vê-la no mapa.' },
+  '/painel/construcoes/': { title: 'Construções', shows: ['buildings.nearby'],
+    about: 'As construções a até tantos metros de um ponto, da mais próxima para a mais distante: casas, prédios, galpões, o que o mapa tiver desenhado. Cada uma vem com o contorno, o tipo e, quando o mapa diz, o número de andares (levels) e a altura em metros (height); zero quer dizer que o mapa não diz. A distância é medida até o meio da construção, que vem em at. Clique em uma construção da lista para vê-la no mapa.' },
+  '/painel/paradas/': { title: 'Paradas', shows: ['transit.stops.nearby'],
+    about: 'As paradas de ônibus a até tantos metros de um ponto. Clique em uma parada, no mapa ou na lista, para ver as linhas que passam por ela; clique em uma linha para desenhar o trajeto dela no mapa.' },
+  '/painel/onibus/': { title: 'Ônibus', shows: ['transit.connections'],
+    about: 'As linhas de ônibus que ligam dois pontos sem trocar de ônibus: as que passam a até tantos metros dos dois. Elas aparecem no meio do mapa; clique em uma para desenhar o trajeto dela. Em direction, forth é a linha que passa por A e depois por B, back a que passa por B e depois por A, e both a que faz os dois ou não deixa saber.' },
+};
+const page = pages[location.pathname] || pages['/painel/'];
+const offered = endpoints.filter((endpoint) => page.shows.includes(endpoint.id));
+document.title = page.title + ', por Helmut Kemper';
+document.querySelector('h1').textContent = page.title;
+document.getElementById('about').textContent = page.about;
+{
+  const here = document.querySelector('.masthead nav [aria-current]');
+  here.textContent = page.title;
+  here.href = location.pathname;
+}
+
+const values = {};   // what is in the form of each endpoint, as text: values[endpoint.id][field.name]
+const active = {};   // which point of each endpoint a click on the map sets: the last one, until another is chosen
+for (const endpoint of endpoints) {
+  values[endpoint.id] = { ...endpoint.start };
+  active[endpoint.id] = endpoint.points.length - 1;
+}
+let current = offered[0];
+let catalog = [];    // the categories, as /v1/categories lists them
+let latest = 0;      // number of the last request sent, to drop answers that arrive late
+let lastText = '';   // the last answer, as it came
+let copyable = '';   // the last request, as it can be made again: its whole address, or a command with its body
+let popup = null;
+const outlined = {}; // whether the area of a question is drawn too: outlined[endpoint.id], true until it is turned off
+const routes = {};   // the route an endpoint last took its line from: routes[endpoint.id] = { address, line }
+let rowActions = []; // what a click does on each dot of the map: what a click on its row does
+let followed = 0;    // number of the last follow that drew on the map, to drop the ones that arrive late
+let answerAreas = [], outlineAreas = []; // the areas on the map: those of the answer, and the one asked for besides
+let sightKept = false; // the next request keeps the box its fields hold, instead of taking the one in sight
+
+// The address after # keeps the request, so that a test can be kept or sent
+// to someone: #places.nearby?lat=-30.03&lon=-51.23&... A request for an
+// endpoint this page does not show is not taken.
+{
+  const kept = location.hash.slice(1), cut = kept.indexOf('?');
+  const asked = offered.find((endpoint) => endpoint.id === (cut < 0 ? kept : kept.slice(0, cut)));
+  if (asked) {
+    current = asked;
+    if (cut >= 0) {
+      for (const field of asked.fields) values[asked.id][field.name] = '';
+      for (const [name, value] of new URLSearchParams(kept.slice(cut + 1))) {
+        if (asked.fields.some((field) => field.name === name)) values[asked.id][name] = value;
+        if (name === 'faixa') outlined[asked.id] = value !== '0';
+      }
+    }
+  }
+}
+
+// The server decides what the map is drawn from: its own file of tiles, read
+// a piece at a time through the pmtiles protocol, or a public style.
+//
+// A file of tiles covers a region. Where it has no tile, the tile can come
+// from the internet, if the server names a place that has tiles of the same
+// kind: an address with {z}, {x} and {y} where the numbers of the tile go.
+const onlineTiles = %ONLINE_TILES%; // written by the server: that address, or nothing
+const fromFile = new pmtiles.Protocol().tile;
+maplibregl.addProtocol('pmtiles', !onlineTiles ? fromFile : async (request, abort) => {
+  const answer = await fromFile(request, abort);
+  if (request.type === 'json') {
+    // The file says where its tiles end, and the map would ask for none
+    // beyond that. Here it has to ask.
+    delete answer.data.bounds;
+    return answer;
+  }
+  if (answer.data && answer.data.byteLength) return answer;
+  const numbers = /\/(\d+)\/(\d+)\/(\d+)$/.exec(request.url);
+  if (!numbers) return answer;
+  try {
+    const response = await fetch(onlineTiles.replace('{z}', numbers[1]).replace('{x}', numbers[2]).replace('{y}', numbers[3]), { signal: abort.signal });
+    if (response.ok) return { data: await response.arrayBuffer() };
+  } catch (problem) {
+    if (abort.signal.aborted) throw problem; // the map no longer wants this tile
+  }
+  return answer; // no tile there either: that part of the map stays empty
+});
+const opening = positions(current)[0] || { lat: -30.0275, lon: -51.2281 };
+const map = new maplibregl.Map({
+  container: 'map',
+  style: '%MAP_STYLE%', // written by the server: its own style, or a public one when it has no tiles
+  center: [opening.lon, opening.lat],
+  zoom: 14.5,
+});
+map.addControl(new maplibregl.NavigationControl(), 'top-left');
+map.addControl(new maplibregl.ScaleControl({ unit: 'metric' }));
+
+// Over the map, and part of it: the sheet, which lists what was asked about
+// the thing that was clicked, and the caption, which names the line drawn.
+const sheet = map.getContainer().appendChild(document.createElement('div'));
+sheet.className = 'sheet';
+sheet.hidden = true;
+sheet.setAttribute('role', 'dialog');
+const caption = map.getContainer().appendChild(document.createElement('p'));
+caption.className = 'caption';
+caption.hidden = true;
+const captionText = add(caption, 'span');
+const captionButton = add(caption, 'button', '', 'plain');
+captionButton.type = 'button';
+let sheets = 0;        // number of the last sheet opened, to drop the answers of the ones before
+let drawnLine = '';    // what the line drawn on the map is, for the caption
+let answerSheet = null; // the sheet of the answer, when the endpoint has one: { open, count, again }
+function closeSheet() { sheets++; sheet.hidden = true; captionNow(); }
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeSheet(); });
+captionButton.addEventListener('click', () => { if (answerSheet) answerSheet.open(); });
+
+// captionNow writes the caption for the moment: nothing while the sheet is
+// open, which says more; otherwise the line drawn or, with none drawn, how
+// many items the sheet of the answer has; and, beside it, the way back to
+// that sheet.
+function captionNow() {
+  const text = drawnLine || (answerSheet ? answerSheet.count : '');
+  caption.hidden = !sheet.hidden || !text;
+  captionText.textContent = text;
+  captionButton.hidden = !answerSheet;
+  captionButton.textContent = answerSheet ? answerSheet.again : '';
+}
+
+// choices lists items in a sheet, each written as shown says: a click on
+// one closes the sheet and is a click on its row in the panel.
+function choices(list, items, shown, rows) {
+  items.forEach((item, index) => {
+    const written = shown(item);
+    const choice = add(list, 'li');
+    choice.tabIndex = 0;
+    add(choice, 'span', written.mark || '', 'measure');
+    add(choice, 'span', written.what, 'what');
+    add(choice, 'span', written.about || '', 'about');
+    const choose = () => { closeSheet(); rows[index].scrollIntoView({ block: 'nearest' }); rows[index].click(); };
+    choice.addEventListener('click', choose);
+    choice.addEventListener('keydown', (event) => { if (event.key === 'Enter') choose(); });
+  });
+}
+
+// openSheet shows the sheet with the name of a thing and what is asked
+// about it, and returns where the answer goes: the list, and a line of text
+// for when there is none.
+function openSheet(name, about, heading) {
+  if (popup) popup.remove();
+  sheet.replaceChildren();
+  sheet.setAttribute('aria-label', name);
+  const close = add(sheet, 'button', '×', 'close');
+  close.type = 'button';
+  close.setAttribute('aria-label', 'Fechar');
+  close.addEventListener('click', closeSheet);
+  add(sheet, 'p', name, 'name');
+  add(sheet, 'p', about, 'soft small');
+  add(sheet, 'p', heading, 'heading');
+  const list = add(sheet, 'ol');
+  const said = add(sheet, 'p', '…', 'said soft');
+  sheet.hidden = false;
+  captionNow();
+  return { number: ++sheets, list, said };
+}
+
+// One marker for each point of a question, made when first needed.
+const markers = [];
+function markerOf(index) {
+  if (!markers[index]) {
+    const element = document.createElement('div');
+    element.className = 'marker';
+    element.appendChild(document.createElement('div')).className = 'pin';
+    element.firstChild.appendChild(document.createElement('span'));
+    const made = new maplibregl.Marker({ element, draggable: true, anchor: 'center' });
+    made.on('dragend', () => { const at = made.getLngLat(); setPoint(index, at.lat, at.lng); });
+    markers[index] = made;
+  }
+  return markers[index];
+}
+
+// A style ends with the layers that write names and draw icons. The circle
+// of the radius and the lines go under those, so that a route does not cover
+// the name of its own street; in a style that ends otherwise, on top.
+function firstLabelLayer() {
+  const layers = map.getStyle().layers;
+  let first;
+  for (let i = layers.length - 1; i >= 0 && layers[i].type === 'symbol'; i--) first = layers[i].id;
+  return first;
+}
+
+const empty = { type: 'FeatureCollection', features: [] };
+const ready = new Promise((resolve) => map.on('load', resolve));
+ready.then(() => {
+  const labels = firstLabelLayer();
+  map.addSource('radius', { type: 'geojson', data: empty });
+  map.addSource('areas', { type: 'geojson', data: empty });
+  map.addSource('asked', { type: 'geojson', data: empty });
+  map.addSource('lines', { type: 'geojson', data: empty });
+  map.addSource('followed', { type: 'geojson', data: empty });
+  map.addSource('found', { type: 'geojson', data: empty });
+  map.addLayer({ id: 'radius-fill', type: 'fill', source: 'radius', paint: { 'fill-color': '#0b7a85', 'fill-opacity': 0.07 } }, labels);
+  map.addLayer({ id: 'radius-line', type: 'line', source: 'radius', paint: { 'line-color': '#0b7a85', 'line-width': 1.5, 'line-dasharray': [3, 2] } }, labels);
+  map.addLayer({ id: 'areas-fill', type: 'fill', source: 'areas', paint: { 'fill-color': '#c0392b', 'fill-opacity': 0.07 } }, labels);
+  map.addLayer({ id: 'areas-line', type: 'line', source: 'areas', layout: { 'line-join': 'round' }, paint: { 'line-color': '#c0392b', 'line-width': 2 } }, labels);
+  map.addLayer({ id: 'asked', type: 'line', source: 'asked', layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#10313b', 'line-width': 3, 'line-opacity': 0.75 } }, labels);
+  map.addLayer({ id: 'followed', type: 'line', source: 'followed', layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#0b7a85', 'line-width': 4, 'line-opacity': 0.85 } }, labels);
+  map.addLayer({ id: 'lines', type: 'line', source: 'lines', layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': '#10313b', 'line-width': 5, 'line-opacity': 0.75 } }, labels);
+  map.addLayer({ id: 'found', type: 'circle', source: 'found',
+    paint: { 'circle-radius': 7, 'circle-color': '#0b7a85', 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 } });
+  map.on('mouseenter', 'found', () => { map.getCanvas().style.cursor = 'pointer'; });
+  map.on('mouseleave', 'found', () => { map.getCanvas().style.cursor = ''; });
+  map.on('click', (event) => {
+    const hit = map.queryRenderedFeatures(event.point, { layers: ['found'] })[0];
+    // A click on a dot is a click on its row.
+    if (hit) return rowActions[hit.properties.row] ? rowActions[hit.properties.row]() : note(hit.geometry.coordinates, hit.properties.what, hit.properties.about);
+    if (current.points.length) setPoint(active[current.id], event.lngLat.lat, event.lngLat.lng);
+  });
+});
+
+document.getElementById('request').addEventListener('submit', (event) => { event.preventDefault(); send(); });
+document.getElementById('reset').addEventListener('click', () => { values[current.id] = { ...current.start }; drawForm(); send(); });
+copies('copy', 'copied', () => copyable);
+copies('copy-text', 'copied-text', () => lastText);
+
+// copies makes a button put a text where it can be pasted from, and say so.
+function copies(button, noteId, text) {
+  document.getElementById(button).addEventListener('click', async () => {
+    const said = document.getElementById(noteId);
+    try {
+      await navigator.clipboard.writeText(text());
+      said.textContent = 'copiado';
+    } catch (problem) {
+      said.textContent = 'o navegador não deixou copiar';
+    }
+  });
+}
+
+// Everything waits for the list of categories, which the form shows as
+// boxes to tick. If it does not come, the field is a line of text.
+fetch('/v1/categories').then((response) => response.json()).then((reply) => { catalog = Array.isArray(reply.data) ? reply.data : []; }).catch(() => {})
+  .then(() => { drawEndpoints(); drawForm(); return ready; }).then(() => {
+    const box = boxOf(current);
+    if (box) {
+      // The map shows at least the box, and more of one side when its shape
+      // is another: the request is made with the box as the address has it.
+      map.fitBounds([[box.west, box.south], [box.east < box.west ? box.east + 360 : box.east, box.north]], { padding: 0, duration: 0 });
+      sightKept = true;
+    }
+    send();
+  });
+
+// add creates an element with plain text (never HTML: names come from the map) and appends it.
+function add(parent, tag, text, className) {
+  const element = document.createElement(tag);
+  if (text) element.textContent = text;
+  if (className) element.className = className;
+  return parent.appendChild(element);
+}
+
+// drawEndpoints lists the endpoints of the page, for one to be chosen. A
+// page of one endpoint has no list: there is nothing to choose.
+function drawEndpoints() {
+  const list = document.getElementById('endpoints');
+  list.replaceChildren();
+  for (const endpoint of offered.length > 1 ? offered : []) {
+    const button = add(list, 'button');
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(endpoint === current));
+    add(button, 'span', endpoint.title, 'title');
+    add(button, 'span', endpoint.method + ' ' + endpoint.path, 'code');
+    button.addEventListener('click', () => { current = endpoint; drawEndpoints(); drawForm(); send(); });
+  }
+  document.getElementById('question').textContent = current.question;
+}
+
+// drawForm writes the form of the endpoint in use from its fields.
+function drawForm() {
+  const form = document.getElementById('fields');
+  const held = values[current.id];
+  form.replaceChildren();
+  if (!current.fields.length) add(form, 'p', 'Este endpoint não tem parâmetros.', 'soft');
+  if (current.points.length > 1) {
+    const choose = add(form, 'div', '', 'choose');
+    current.points.forEach((spot, index) => {
+      const button = add(choose, 'button', 'Clique no mapa marca ');
+      add(button, 'b', spot.letter);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(index === active[current.id]));
+      button.addEventListener('click', () => { active[current.id] = index; drawForm(); });
+    });
+    add(form, 'p', 'Os marcadores também podem ser arrastados.', 'soft small');
+  }
+  const drawBox = () => {
+    const extra = add(form, 'p', '', 'extra');
+    const box = add(extra, 'input');
+    box.type = 'checkbox';
+    box.id = 'outline';
+    box.checked = outlined[current.id] !== false;
+    const label = add(extra, 'label', 'desenhar a área da busca');
+    label.htmlFor = 'outline';
+    add(extra, 'span', '', 'soft small').id = 'outline-note';
+    box.addEventListener('change', () => { outlined[current.id] = box.checked; send(); });
+  };
+  if (current.outline && !current.outlineBefore) drawBox();
+  for (const field of current.fields) {
+    if (current.outline && current.outlineBefore === field.name) drawBox();
+    const row = add(form, 'div', '', 'field');
+    row.id = 'field-' + field.name;
+    if (field.kind === 'categories' && catalog.length) {
+      add(row, 'span', field.name, 'name');
+      const boxes = add(row, 'div', '', 'checks');
+      const chosen = held[field.name].split(',');
+      for (const category of catalog) {
+        const label = add(boxes, 'label');
+        const box = add(label, 'input');
+        box.type = 'checkbox';
+        box.value = category.id;
+        box.checked = chosen.includes(category.id);
+        add(label, 'span', category.label);
+        box.addEventListener('change', () => {
+          const ticked = [...boxes.querySelectorAll('input')].filter((one) => one.checked).map((one) => one.value);
+          change(field.name, ticked.join(','));
+        });
+      }
+      const hint = add(row, 'span', field.hint + ' · ', 'hint');
+      const all = add(hint, 'button', 'todas', 'plain');
+      hint.append(' · ');
+      const none = add(hint, 'button', 'nenhuma', 'plain');
+      all.type = none.type = 'button';
+      all.addEventListener('click', () => { change(field.name, catalog.map((category) => category.id).join(',')); drawForm(); });
+      none.addEventListener('click', () => { change(field.name, ''); drawForm(); });
+      continue;
+    }
+    const label = add(row, 'label', field.name);
+    if (field.kind === 'line') {
+      const text = add(row, 'textarea');
+      text.id = label.htmlFor = 'value-' + field.name;
+      text.value = held[field.name];
+      text.spellcheck = false;
+      const hint = add(row, 'span', '', 'hint');
+      const count = add(hint, 'span', pairsOf(held[field.name]).length + ' pontos');
+      hint.append(' · ' + field.hint + ' · ');
+      // The count follows what is written in the field.
+      text.addEventListener('change', () => { count.textContent = pairsOf(text.value).length + ' pontos'; change(field.name, text.value.trim()); });
+      const fill = add(hint, 'button', 'usar a rota de A a B', 'plain');
+      fill.type = 'button';
+      fill.addEventListener('click', async () => { held[field.name] = await routeLine(); drawForm(); change(field.name, held[field.name]); });
+      continue;
+    }
+    const input = add(row, 'input');
+    input.type = 'text';
+    input.id = label.htmlFor = 'value-' + field.name;
+    input.value = held[field.name];
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    if (field.wide) row.classList.add('wide');
+    // A field of the box in sight is written by the map, not by hand.
+    if (field.kind === 'sight') input.readOnly = true;
+    else input.addEventListener('change', () => change(field.name, input.value.trim()));
+    add(row, 'span', field.hint, 'hint');
+  }
+}
+
+// pairsOf reads a line as it is written in a field: a list of pairs of
+// numbers. What is not that is no line: an empty list.
+function pairsOf(text) {
+  try {
+    const pairs = JSON.parse(text);
+    return Array.isArray(pairs) && pairs.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite)) ? pairs : [];
+  } catch (problem) {
+    return [];
+  }
+}
+
+// routeLine asks the server for the route the form of "Rota" describes and
+// returns its line, written as a field holds it; nothing when there is no
+// route.
+async function routeLine() {
+  const route = endpoints.find((endpoint) => endpoint.id === 'routes');
+  try {
+    const reply = await (await fetch(addressOf(route), { cache: 'no-store' })).json();
+    return reply.data.length ? JSON.stringify(reply.data[0].line) : '';
+  } catch (problem) {
+    return '';
+  }
+}
+
+// change records a new value and sends the request. A list that was being
+// read in pages starts again when anything else about the question changes.
+function change(name, value) {
+  const held = values[current.id];
+  held[name] = value;
+  // A change that did not come from the field itself is written in it.
+  const own = document.getElementById('value-' + name);
+  if (own && own.value !== value) own.value = value;
+  if (name !== 'after' && 'after' in held && held.after !== '') {
+    held.after = '';
+    const input = document.getElementById('value-after');
+    if (input) input.value = '';
+  }
+  send();
+}
+
+// setPoint moves one of the points of the question, in the form and so on
+// the map.
+function setPoint(index, lat, lon) {
+  const held = values[current.id], spot = current.points[index];
+  held[spot.lat] = lat.toFixed(6);
+  held[spot.lon] = lon.toFixed(6);
+  document.getElementById('value-' + spot.lat).value = held[spot.lat];
+  document.getElementById('value-' + spot.lon).value = held[spot.lon];
+  change(spot.lat, held[spot.lat]);
+}
+
+// boxOf returns the box the form of an endpoint holds in its fields of the
+// kind "sight" (south, west, north and east, in degrees), or null when the
+// endpoint has no such fields or they do not hold a box.
+function boxOf(endpoint) {
+  if (!endpoint.fields.some((field) => field.kind === 'sight')) return null;
+  const held = values[endpoint.id], box = {};
+  for (const side of ['south', 'west', 'north', 'east']) {
+    box[side] = Number(held[side]);
+    if (held[side] === '' || !Number.isFinite(box[side])) return null;
+  }
+  return Math.abs(box.south) <= 90 && Math.abs(box.north) <= 90 && Math.abs(box.west) <= 180 && Math.abs(box.east) <= 180 ? box : null;
+}
+
+// takeSight writes the part of the map that is in sight in the fields of
+// the kind "sight" of the endpoint in use. A map turned around the Earth
+// more than once says longitudes beyond 180 degrees: they are brought back.
+function takeSight() {
+  const held = values[current.id], sight = map.getBounds();
+  const turned = (lon) => ((lon + 180) % 360 + 360) % 360 - 180;
+  const seen = {
+    south: Math.max(sight.getSouth(), -90), north: Math.min(sight.getNorth(), 90),
+    west: turned(sight.getWest()), east: turned(sight.getEast()),
+  };
+  for (const [side, degrees] of Object.entries(seen)) {
+    held[side] = degrees.toFixed(6);
+    const input = document.getElementById('value-' + side);
+    if (input) input.value = held[side];
+  }
+}
+
+// positions returns the points of the form of an endpoint, in the order the
+// endpoint lists them; a point whose fields do not hold a position is null.
+function positions(endpoint) {
+  const held = values[endpoint.id];
+  return endpoint.points.map((spot) => {
+    const lat = Number(held[spot.lat]), lon = Number(held[spot.lon]);
+    if (held[spot.lat] === '' || held[spot.lon] === '' || !Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    return { lat, lon };
+  });
+}
+
+// addressOf returns the address of the request the form of an endpoint
+// describes. A field left empty is left out, which is how to see what the
+// server does without it. A line is never part of an address: it is too
+// long for one.
+function addressOf(endpoint, everything) {
+  const parts = [];
+  for (const field of endpoint.fields) {
+    const value = values[endpoint.id][field.name];
+    if (value !== '' && field.kind !== 'line') parts.push(field.name + '=' + encodeURIComponent(value).replace(/%2C/g, ','));
+  }
+  return endpoint.path + (parts.length && (everything || endpoint.method === 'GET') ? '?' + parts.join('&') : '');
+}
+function address() { return addressOf(current); }
+
+// routeAddress returns the request for the route an endpoint takes its line
+// from: the fields its route names, sent to /v1/routes.
+function routeAddress(endpoint) {
+  const parts = [];
+  for (const name of endpoint.route) {
+    const value = values[endpoint.id][name];
+    if (value !== '') parts.push(name + '=' + encodeURIComponent(value));
+  }
+  return '/v1/routes' + (parts.length ? '?' + parts.join('&') : '');
+}
+
+// bodyOf returns what a request with POST carries: the fields of the form
+// as a JSON object, each of the kind the server expects. A value that is not
+// of its kind goes as the text it is, for the server to say what is wrong.
+// When the endpoint takes its line from a route, the line of that route goes
+// first, and the fields that asked for the route stay out.
+function bodyOf(endpoint) {
+  const sent = {};
+  if (endpoint.route && routes[endpoint.id]) sent.line = routes[endpoint.id].line;
+  for (const field of endpoint.fields) {
+    const value = values[endpoint.id][field.name];
+    if (value === '' || (endpoint.route && endpoint.route.includes(field.name))) continue;
+    if (field.kind === 'categories') sent[field.name] = value.split(',');
+    else if (field.kind === 'number') sent[field.name] = /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
+    else if (field.kind === 'line') { try { sent[field.name] = JSON.parse(value); } catch (problem) { sent[field.name] = value; } }
+    else sent[field.name] = value;
+  }
+  return sent;
+}
+
+// send asks the server what the form describes and shows the answer.
+async function send() {
+  const request = ++latest;
+  const endpoint = current, held = values[endpoint.id];
+  // A question about the part of the map in sight takes it as it is now.
+  // Not when the list goes on, which is the same question asked again, nor
+  // for the first request of an address that brought its own box.
+  if (endpoint.fields.some((field) => field.kind === 'sight') && !held.after && !sightKept) takeSight();
+  sightKept = false;
+  // A question about a line that has none yet starts with the line of the
+  // route the form of "Rota" describes.
+  const line = endpoint.fields.find((field) => field.kind === 'line');
+  if (line && held[line.name] === '' && !held.asked) {
+    held.asked = true; // once: an empty line after this was emptied on purpose
+    held[line.name] = await routeLine();
+    if (request !== latest) return;
+    if (endpoint === current) drawForm();
+  }
+  // A question about what is on a route asks for the route first, unless
+  // it is the route it already has. Without a route there is no line to ask
+  // about: the answer shown is the one that said so.
+  const first = document.getElementById('first');
+  first.hidden = document.getElementById('first-note').hidden = true;
+  if (endpoint.route) {
+    const wanted = routeAddress(endpoint);
+    if (!routes[endpoint.id] || routes[endpoint.id].address !== wanted) {
+      routes[endpoint.id] = null;
+      const started = performance.now();
+      let response, text, reply = null;
+      try {
+        response = await fetch(wanted, { cache: 'no-store' });
+        text = await response.text();
+        reply = JSON.parse(text);
+      } catch (problem) { /* shown below, as it came */ }
+      if (request !== latest) return;
+      if (response && response.ok && reply && Array.isArray(reply.data) && reply.data.length && Array.isArray(reply.data[0].line)) {
+        routes[endpoint.id] = { address: wanted, line: reply.data[0].line };
+      } else {
+        history.replaceState(null, '', '#' + endpoint.id + addressOf(endpoint, true).slice(endpoint.path.length));
+        document.getElementById('method').textContent = 'GET';
+        const link = document.getElementById('address');
+        link.textContent = wanted;
+        link.href = wanted;
+        document.getElementById('body').textContent = '';
+        document.getElementById('copy').textContent = 'copiar o endereço completo';
+        document.getElementById('copied').textContent = '';
+        copyable = location.origin + wanted;
+        outlineAreas = [];
+        drawQuestion();
+        return show(response || null, text || '', response ? '' : 'sem resposta de ' + wanted, performance.now() - started);
+      }
+    }
+    document.getElementById('first-address').textContent = wanted;
+    document.getElementById('first-address').href = wanted;
+    first.hidden = document.getElementById('first-note').hidden = false;
+  }
+  const asked = address(), posted = endpoint.method === 'POST' ? bodyOf(endpoint) : null;
+  const kept = addressOf(endpoint, true).slice(endpoint.path.length);
+  history.replaceState(null, '', '#' + endpoint.id + kept + (endpoint.outline && outlined[endpoint.id] === false ? (kept ? '&' : '?') + 'faixa=0' : ''));
+  document.getElementById('method').textContent = endpoint.method;
+  const link = document.getElementById('address');
+  link.textContent = asked;
+  if (posted) link.removeAttribute('href'); else link.href = asked;
+  // The body, as it goes, with the line told by its size: it can be hundreds of points.
+  document.getElementById('body').textContent = posted ? pretty(Object.fromEntries(Object.entries(posted).map(([name, value]) =>
+    [name, Array.isArray(value) && value.length > 4 && Array.isArray(value[0]) ? ['… ' + value.length + ' pares [lon, lat] …'] : value])), '') : '';
+  document.getElementById('copy').textContent = posted ? 'copiar como comando curl' : 'copiar o endereço completo';
+  copyable = posted ? "curl -X POST '" + location.origin + endpoint.path + "' -H 'Content-Type: application/json' -d '" + JSON.stringify(posted) + "'" : location.origin + asked;
+  document.getElementById('copied').textContent = '';
+  document.getElementById('copied-text').textContent = '';
+  outlineAreas = [];
+  drawQuestion();
+  if (posted && endpoint.outline && outlined[endpoint.id] !== false) outline(request, endpoint, posted);
+
+  const started = performance.now();
+  let response, text;
+  try {
+    response = await fetch(asked, { method: endpoint.method, cache: 'no-store', body: posted ? JSON.stringify(posted) : undefined });
+    text = await response.text();
+  } catch (problem) {
+    if (request === latest) show(null, '', problem.message, 0);
+    return;
+  }
+  if (request === latest) show(response, text, '', performance.now() - started);
+}
+
+// outline asks for the area a question about a line looks in, and draws it.
+// It is another request, to another endpoint, with the line and the radius
+// of the question: the answer of the question itself does not carry it.
+async function outline(request, endpoint, posted) {
+  const said = document.getElementById('outline-note');
+  if (said) said.textContent = '';
+  const sent = {};
+  for (const name of ['line', 'radius']) if (name in posted) sent[name] = posted[name];
+  try {
+    const response = await fetch(endpoint.outline, { method: 'POST', cache: 'no-store', body: JSON.stringify(sent) });
+    const reply = await response.json();
+    if (request !== latest) return;
+    const took = /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
+    const rings = response.ok && reply.data.length ? reply.data[0].area : [];
+    outlineAreas = rings.length ? [{ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: rings } }] : [];
+    if (said) said.textContent = rings.length ? '· ' + number(rings.reduce((sum, ring) => sum + ring.length, 0), 0) + ' pontos' + (took ? ', ' + number(Number(took[1]), 1) + ' ms no servidor' : '') :
+      '· ' + endpoint.outline + ' não deu a área';
+  } catch (problem) {
+    if (request === latest && said) said.textContent = '· sem resposta de ' + endpoint.outline;
+  }
+  drawAreas();
+}
+
+// drawAreas puts on the map the areas there are to show: those of the
+// answer and the one asked for besides.
+function drawAreas() {
+  const source = map.getSource('areas');
+  if (source) source.setData({ type: 'FeatureCollection', features: [...answerAreas, ...outlineAreas] });
+}
+
+// drawQuestion puts on the map what the form asks about: its points, the
+// circle of the radius around each when the endpoint has a radius, and its
+// line when it asks about one. What is out of sight is brought into it.
+function drawQuestion() {
+  const held = values[current.id], spots = positions(current);
+  for (let index = 0; index < Math.max(markers.length, spots.length); index++) {
+    if (!spots[index]) {
+      if (markers[index]) markers[index].remove();
+      continue;
+    }
+    const marker = markerOf(index);
+    marker.getElement().querySelector('span').textContent = current.points[index].letter;
+    marker.setLngLat([spots[index].lon, spots[index].lat]).addTo(map);
+  }
+  const field = current.fields.find((one) => one.name === 'radius' && one.fallback);
+  const radius = field ? (held.radius === '' ? field.fallback : Number(held.radius)) : 0;
+  const source = map.getSource('radius');
+  if (source) source.setData({ type: 'FeatureCollection', features: radius > 0 && radius <= 50000 ? spots.filter(Boolean).map((at) => ring(at, radius)) : [] });
+
+  // The line of a question about a line.
+  const line = current.fields.find((one) => one.kind === 'line');
+  const pairs = line ? pairsOf(held[line.name]) : current.route && routes[current.id] ? routes[current.id].line : [];
+  const asked = map.getSource('asked');
+  if (asked) asked.setData(pairs.length > 1 ? { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: pairs } } : empty);
+
+  const there = [...spots.filter(Boolean).map((at) => [at.lon, at.lat]), ...pairs], sight = map.getBounds();
+  if (!there.length || there.every((pair) => sight.contains(pair))) return;
+  if (there.length === 1) return map.easeTo({ center: there[0], duration: 300 });
+  fit(there);
+}
+
+// fit moves the map so that a list of positions, as pairs of longitude and
+// latitude, is all in sight.
+function fit(pairs) {
+  const box = new maplibregl.LngLatBounds();
+  for (const pair of pairs) box.extend(pair);
+  map.fitBounds(box, { padding: 80, maxZoom: 16, duration: 300 });
+}
+
+// show writes an answer in the panel and on the map. It knows the form every
+// answer of /v1 has, and nothing about any endpoint:
+//
+//   - meta.error says what was wrong, and with which parameter;
+//   - meta.next says the list goes on;
+//   - each item of data is a thing, or a thing under a key of its own
+//     ("place", "stop") with what belongs to the question beside it (see
+//     row for how a thing is read).
+function show(response, text, networkProblem, elapsed) {
+  const measured = document.getElementById('measured'), failure = document.getElementById('failure');
+  const pages = document.getElementById('pages'), items = document.getElementById('items');
+  failure.textContent = '';
+  pages.replaceChildren();
+  items.replaceChildren();
+  if (popup) popup.remove();
+  for (const row of document.querySelectorAll('.field.wrong')) row.classList.remove('wrong');
+  const drawn = { dots: [], lines: [], areas: [], actions: [] };
+  followed++;
+  if (map.getSource('followed')) map.getSource('followed').setData(empty);
+  drawnLine = '';
+  answerSheet = null;
+  closeSheet();
+  const draw = () => {
+    if (!map.getSource('found')) return;
+    map.getSource('found').setData({ type: 'FeatureCollection', features: drawn.dots });
+    map.getSource('lines').setData({ type: 'FeatureCollection', features: drawn.lines });
+    answerAreas = drawn.areas;
+    drawAreas();
+  };
+  lastText = text;
+
+  if (!response) {
+    measured.className = 'measured-now bad';
+    document.getElementById('status').textContent = 'sem resposta';
+    document.getElementById('timing').textContent = '';
+    failure.textContent = 'O servidor não respondeu: ' + networkProblem;
+    document.getElementById('raw').textContent = '';
+    return draw();
+  }
+
+  let reply = null;
+  try { reply = JSON.parse(text); } catch (problem) { /* shown as it came */ }
+  const data = reply && Array.isArray(reply.data) ? reply.data : [];
+  const meta = reply && reply.meta && typeof reply.meta === 'object' ? reply.meta : {};
+
+  measured.className = 'measured-now' + (response.ok ? '' : ' bad');
+  document.getElementById('status').textContent = response.status + ' ' + response.statusText;
+  const server = /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
+  const size = new TextEncoder().encode(text).length;
+  document.getElementById('timing').textContent = [
+    server ? number(Number(server[1]), 3) + ' ms no servidor' : '',
+    number(elapsed, 0) + ' ms de ida e volta',
+    number(size, 0) + (size === 1 ? ' byte' : ' bytes'),
+    data.length + (data.length === 1 ? ' item' : ' itens'),
+  ].filter(Boolean).join(' · ');
+  document.getElementById('raw').textContent = reply ? pretty(reply, '') : text;
+
+  if (meta.error) {
+    add(failure, 'code', meta.error.code || 'erro');
+    failure.append(' ' + (meta.error.message || ''));
+    const row = meta.error.parameter && document.getElementById('field-' + meta.error.parameter);
+    if (row) row.classList.add('wrong');
+  } else if (!reply) {
+    failure.textContent = 'A resposta não é JSON.';
+  }
+
+  const held = values[current.id];
+  if (meta.next) {
+    pages.append('A lista continua: next é ');
+    add(pages, 'code', String(meta.next));
+    pages.append('. ');
+    const more = add(pages, 'button', 'pedir a continuação', 'plain');
+    more.type = 'button';
+    more.addEventListener('click', () => {
+      held.after = String(meta.next);
+      const input = document.getElementById('value-after');
+      if (input) input.value = held.after;
+      send();
+    });
+  }
+  if (held.after) {
+    if (meta.next) pages.append(' · ');
+    const back = add(pages, 'button', 'voltar ao começo', 'plain');
+    back.type = 'button';
+    back.addEventListener('click', () => change('after', ''));
+  }
+  if (response.ok && !data.length) add(pages, 'span', (pages.childNodes.length ? ' · ' : '') + 'Nenhum item: data veio vazio.', 'soft');
+
+  for (const item of data) row(items, item, drawn, current.follow);
+  rowActions = drawn.actions;
+
+  // The answer over the middle of the map, for an endpoint that has a sheet.
+  if (current.sheet && response.ok && reply) {
+    const from = current.sheet, rows = [...items.children].filter((one) => !one.classList.contains('group'));
+    answerSheet = { count: from.count(data.length), again: from.again, open: () => {
+      const over = openSheet(from.name, from.about(held), from.count(data.length) + (meta.next ? ', e a lista continua' : ''));
+      over.said.textContent = data.length ? '' : from.none;
+      choices(over.list, data, from.item, rows);
+    } };
+    answerSheet.open();
+  }
+  draw();
+}
+
+// row writes one thing of an answer as a row, and puts on the map what it
+// says about where it is. A thing is read by the kinds of value the answers
+// have, not by what endpoint it came from:
+//
+//   - a number is a measure, and the name of its key says of what: "meters"
+//     is the distance, "startMeters" a distance called start;
+//   - "name" or "label" is what the thing is called; a thing without them
+//     (a route) is called by its measures;
+//   - any other number is a count, said with the name of its key;
+//   - "category" and "id", and any other text, say more about it;
+//   - "at" is where it is: a dot on the map;
+//   - a list of pairs of numbers is a line: drawn on the map;
+//   - a list of such lists is an area, by its rings: its edge is drawn;
+//   - a list of things (the streets of a route, the stretches of a street)
+//     is written as rows, set in; when those things have lines, a click on
+//     the row brings them all into sight.
+function row(list, item, drawn, follow) {
+  if (!item || typeof item !== 'object') return;
+  // The thing is the item or, when what belongs to the question stands
+  // beside it, the one object the item holds. A point is a value, not a thing.
+  const isPoint = (value) => Number.isFinite(value.lat) && Number.isFinite(value.lon);
+  const inside = Object.values(item).filter((value) => value && typeof value === 'object' && !Array.isArray(value) && !isPoint(value));
+  const thing = inside.length === 1 ? inside[0] : item;
+  const pairs = thing === item ? Object.entries(item) : [...Object.entries(thing), ...Object.entries(item)];
+  const named = typeof thing.name === 'string' || typeof thing.label === 'string';
+  const main = [], other = [];
+  for (const [key, value] of pairs) {
+    if (typeof value !== 'number') continue;
+    const said = measure(key, value);
+    if (said.of) other.push(said.of + ' ' + said.text); else main.push(said.text);
+  }
+  const category = catalog.find((one) => one.id === thing.category);
+  const notes = [category ? category.label : thing.category, thing.id];
+  for (const [key, value] of pairs) {
+    if (typeof value === 'string' && !['id', 'name', 'label', 'category'].includes(key)) notes.push(value && key + ' ' + value);
+  }
+  // What is to be drawn is told by its size: a line by its points, an area
+  // by its rings and their points.
+  const isLine = (value) => Array.isArray(value) && value.length > 0 && value.every((pair) => Array.isArray(pair) && pair.length === 2 && pair.every(Number.isFinite));
+  const isArea = (value) => Array.isArray(value) && value.length > 0 && value.every(isLine);
+  for (const [key, value] of Object.entries(thing)) {
+    if (isLine(value)) other.push(key + ' ' + number(value.length, 0) + ' pontos');
+    if (isArea(value)) other.push(key + ' ' + value.length + (value.length === 1 ? ' anel, ' : ' anéis, ') + number(value.reduce((sum, ring) => sum + ring.length, 0), 0) + ' pontos');
+  }
+  const rest = [...notes, ...other].filter(Boolean);
+  // A thing with no name is called by its measures or, without them, by the
+  // first thing it says about itself.
+  const what = named ? thing.name || thing.label || 'sem nome' : main.join(' · ') || rest.shift() || '—';
+  const about = rest.join(' · ');
+
+  const line = add(list, 'li');
+  if (named) add(line, 'span', main.join(' '), 'measure'); else line.className = 'nameless';
+  add(line, 'span', what, 'what');
+  add(line, 'span', about, 'about');
+
+  if (thing.at && typeof thing.at === 'object' && Number.isFinite(thing.at.lat) && Number.isFinite(thing.at.lon)) {
+    const at = [thing.at.lon, thing.at.lat], noted = [main.join(' '), about].filter(Boolean).join(' · ');
+    drawn.dots.push({ type: 'Feature', geometry: { type: 'Point', coordinates: at }, properties: { what, about: noted, row: drawn.actions.length } });
+    drawn.actions.push(() => { line.scrollIntoView({ block: 'nearest' }); line.click(); });
+    line.classList.add('shown');
+    if (!follow || !follow.sheet) line.addEventListener('click', () => note(at, what, noted));
+  }
+  if (follow) {
+    line.classList.add('shown');
+    line.addEventListener('click', () => ask(line, thing, follow, what, [main.join(' '), about].filter(Boolean).join(' · ')));
+  }
+  for (const [key, value] of Object.entries(thing)) {
+    if (!Array.isArray(value) || !value.length) continue;
+    if (isLine(value)) {
+      if (value.length < 2) continue;
+      drawn.lines.push({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: value } });
+      line.classList.add('shown');
+      line.addEventListener('click', () => fit(value));
+    } else if (isArea(value)) {
+      drawn.areas.push({ type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: value } });
+      line.classList.add('shown');
+      line.addEventListener('click', () => fit(value[0]));
+    } else if (value.every((one) => one && typeof one === 'object' && !Array.isArray(one))) {
+      const group = add(list, 'li', '', 'group');
+      add(group, 'span', key + ' · ' + value.length, 'about');
+      const inner = add(group, 'ol', '', 'sub');
+      const before = drawn.lines.length;
+      for (const one of value) row(inner, one, drawn);
+      // The lines of those things are where this one is.
+      const pairs = drawn.lines.slice(before).flatMap((feature) => feature.geometry.coordinates);
+      if (pairs.length) {
+        line.classList.add('shown');
+        line.addEventListener('click', () => fit(pairs));
+      }
+    }
+  }
+}
+
+// ask goes on from a row that was clicked: it asks what the follow says
+// about the thing of the row and lists the answer under it, each item a row
+// that can be asked about in turn. The lines the answer brings are drawn on
+// the map in place of those of the last such answer, and brought into sight.
+// what and about are how the row calls its thing: the sheet, if the follow
+// has one, opens with them.
+async function ask(line, thing, follow, what, about) {
+  // A click that asks for something else, as a click on a line in the list
+  // of the panel does, closes the sheet that is open: what comes is drawn
+  // on the map, under it.
+  const over = follow.sheet ? openSheet(what, about, follow.title) : null;
+  if (!over) closeSheet();
+  for (const other of line.parentElement.children) other.classList.remove('chosen');
+  line.classList.add('chosen');
+  let group = line.nextElementSibling;
+  if (!group || !group.classList.contains('follow')) {
+    group = document.createElement('li');
+    group.className = 'group follow';
+    line.after(group);
+  }
+  group.replaceChildren();
+  const address = follow.address(thing);
+  add(group, 'span', follow.title, 'about');
+  const asked = add(group, 'span', 'GET ', 'asked code soft');
+  const link = add(asked, 'a', address);
+  link.href = address;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  const said = add(asked, 'span', ' · …');
+
+  let response, reply = null;
+  try {
+    response = await fetch(address, { cache: 'no-store' });
+    reply = await response.json();
+  } catch (problem) { /* said below */ }
+  if (!group.isConnected) return; // the list this row was in has been drawn again
+  const took = response && /dur=([\d.]+)/.exec(response.headers.get('Server-Timing') || '');
+  said.textContent = response ? ' · ' + response.status + (took ? ' · ' + number(Number(took[1]), 3) + ' ms no servidor' : '') : ' · sem resposta';
+  const data = reply && Array.isArray(reply.data) ? reply.data : [];
+  if (reply && reply.meta && reply.meta.error) add(group, 'span', (reply.meta.error.code || 'erro') + ' ' + (reply.meta.error.message || ''), 'about failure');
+  else if (!data.length) add(group, 'span', response && response.ok ? follow.none : 'A resposta não pôde ser lida.', 'about');
+  if (reply && reply.meta && reply.meta.next) add(group, 'span', 'A lista continua: só os primeiros ' + data.length + ' estão aqui.', 'about');
+  const drawn = { dots: [], lines: [], areas: [], actions: [] };
+  const inner = add(group, 'ol', '', 'sub');
+  for (const item of data) row(inner, item, drawn, follow.follow);
+
+  // The same answer in the sheet, if it is still the sheet of this click:
+  // a click on an item closes it and is a click on the row of that item.
+  if (over && over.number === sheets) {
+    const rows = [...inner.children].filter((one) => !one.classList.contains('group'));
+    over.said.textContent = reply && reply.meta && reply.meta.error ? reply.meta.error.message || 'O servidor recusou o pedido.' :
+      data.length ? '' : response && response.ok ? follow.none : 'O servidor não respondeu.';
+    choices(over.list, data, follow.sheet, rows);
+  }
+
+  if (!drawn.lines.length && follow.follow) return; // nothing to draw yet: the next click may bring it
+  const mine = ++followed;
+  await ready;
+  if (mine !== followed) return;
+  map.getSource('followed').setData({ type: 'FeatureCollection', features: drawn.lines });
+  if (follow.caption) {
+    drawnLine = follow.caption(thing) + (drawn.lines.length ? '' : ' · ' + (response && response.ok ? follow.none : 'O servidor não respondeu.'));
+    captionNow();
+  }
+  const pairs = drawn.lines.flatMap((feature) => feature.geometry.coordinates);
+  if (pairs.length) fit(pairs);
+}
+
+// note opens, on the map, the note of one thing of the answer.
+function note(at, what, about) {
+  if (popup) popup.remove();
+  const box = document.createElement('div');
+  add(box, 'b', what);
+  add(box, 'div', about);
+  popup = new maplibregl.Popup({ offset: 10 }).setLngLat(at).setDOMContent(box).addTo(map);
+  if (!map.getBounds().contains(at)) map.easeTo({ center: at });
+}
+
+// measure writes a number with its unit, which the end of the name of its
+// key says, and returns what the rest of the name says it is a measure of:
+// nothing for "meters", "start" for "startMeters".
+function measure(key, value) {
+  const unit = /meters$/i.test(key) ? 'm' : /seconds$/i.test(key) ? 's' : '';
+  let text = number(value, 0);
+  if (unit === 'm') text = value < 1000 ? number(value, 0) + ' m' : number(value / 1000, 1) + ' km';
+  if (unit === 's') text = value < 90 ? number(value, 0) + ' s' : number(value / 60, 0) + ' min';
+  return { of: unit ? key.replace(/(meters|seconds)$/i, '') : key, text };
+}
+
+function number(value, decimals) {
+  return value.toLocaleString('pt-BR', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+// pretty writes a JSON value over several lines, set in by level, with a
+// list of numbers (a point of a line) kept on one line.
+function pretty(value, margin) {
+  const inner = margin + '  ';
+  if (Array.isArray(value)) {
+    if (!value.length) return '[]';
+    if (value.every((one) => typeof one === 'number')) return '[' + value.join(', ') + ']';
+    return '[\n' + value.map((one) => inner + pretty(one, inner)).join(',\n') + '\n' + margin + ']';
+  }
+  if (value && typeof value === 'object') {
+    const keys = Object.keys(value);
+    if (!keys.length) return '{}';
+    return '{\n' + keys.map((key) => inner + JSON.stringify(key) + ': ' + pretty(value[key], inner)).join(',\n') + '\n' + margin + '}';
+  }
+  return JSON.stringify(value);
+}
+
+// ring returns a circle of the given radius, in metres, around a point, as a polygon to draw.
+function ring(at, radius) {
+  const outline = [];
+  const north = radius / 111195, east = north / Math.cos(at.lat * Math.PI / 180);
+  for (let step = 0; step <= 72; step++) {
+    const turn = step / 72 * 2 * Math.PI;
+    outline.push([at.lon + east * Math.cos(turn), at.lat + north * Math.sin(turn)]);
+  }
+  return { type: 'Feature', properties: {}, geometry: { type: 'Polygon', coordinates: [outline] } };
+}
+</script>
+</body>
+</html>
