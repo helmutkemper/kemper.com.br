@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
   portfolio-geo demo. One machine that clones the public repository, builds
-  the image, fetches the data and serves the site: on port 80, or, given the
-  name of the site, over HTTPS with a certificate of Let's Encrypt. The
+  the image and starts the server, which fetches the data, showing its steps
+  at its address, and then serves the site: on port 80, or, given the name
+  of the site, over HTTPS with a certificate of Let's Encrypt. The
   machine ends itself after a number of hours, and deleting the stack
   deletes all that the stack created. Used by up.sh, status.sh and down.sh.
 
@@ -146,7 +147,8 @@ Resources:
           # prints also goes to the console of the machine, where status.sh
           # reads it from the outside.
           exec > >(tee -a /var/log/portfolio-geo.log /dev/console) 2>&1
-          set -euo pipefail
+          # -E: what is said below about failing holds inside the functions too.
+          set -eEuo pipefail
           say() { echo "portfolio-geo: $(date -u +%H:%M:%S) $*"; }
           say "start"
 
@@ -215,30 +217,75 @@ Resources:
           # The data folder belongs to the user the programs run as.
           mkdir -p /var/lib/geo
           chown 65532:65532 /var/lib/geo
-          say "fetching and building the data"
-          if ! docker run --rm -v /var/lib/geo:/data portfolio-geo geosetup -data /data -bbox "${MapBox}"; then
-            # Without the map of the city the site still works, drawing its
-            # map from the internet. Without the stores there is no site,
-            # and this second run fails too, which stops the script.
-            say "setup failed: trying again without the map"
-            docker run --rm -v /var/lib/geo:/data portfolio-geo geosetup -data /data -no-map
-          fi
 
+          # The server fills its folder by itself: it fetches the extract,
+          # builds the stores and the index and cuts the map, and shows the
+          # steps at its own address meanwhile. So it is started now, and
+          # from now on the address answers: with those steps first, with
+          # the site after.
+          follower=""
+          serve() { # the flags that say what to set up
+            docker rm -f geoserver >/dev/null 2>&1 || true
+            if [ -n "$site" ]; then
+              # Over HTTPS, at the one address of the site. Port 80 only
+              # sends who comes to it over there.
+              docker run -d --name geoserver --restart unless-stopped -p 80:8080 -p 443:8443 \
+                -v /var/lib/geo:/data -v /var/lib/geo-tls:/tls:ro portfolio-geo \
+                geoserver -data /data -addr :8080 -https-addr :8443 \
+                -tls-cert /tls/cert.pem -tls-key /tls/key.pem -site "https://$site" "$@"
+            else
+              docker run -d --name geoserver --restart unless-stopped -p 80:8080 -v /var/lib/geo:/data portfolio-geo \
+                geoserver -data /data -addr :8080 "$@"
+            fi
+            # What the server writes is written here too, while it sets
+            # itself up, for whoever reads this from outside.
+            docker logs -f geoserver 2>&1 &
+            follower=$!
+          }
+          # wrote says whether the server has written a line with these
+          # words. All it wrote is read to the end each time: a reader that
+          # left at the first line found would have the pipe fail.
+          wrote() { docker logs geoserver 2>&1 | grep -c -- "$1" >/dev/null; }
+          # give_up says why, stops following the server and fails, which
+          # has the machine end itself in 30 minutes.
+          give_up() {
+            say "$1"
+            kill "$follower" 2>/dev/null || true
+            return 1
+          }
+
+          say "starting the server: it fetches and builds the data, and its address shows the steps meanwhile"
+          serve -bbox "${MapBox}"
+          without_map=no
+          waited=0
+          until wrote 'map of "'; do
+            if [ "$without_map" = no ] && wrote 'but the map could not be fetched'; then
+              # Without the map of the city the site still works, drawing
+              # its map from the internet. The stores and the index are
+              # built, and the server finds them where they are.
+              say "the map could not be fetched: starting the server again without it"
+              without_map=yes
+              serve -no-map
+            fi
+            # Anything else that fails, the server tries again by itself,
+            # after a wait. What it cannot get over is ending as it starts.
+            if [ "$(docker inspect -f '{{.RestartCount}}' geoserver 2>/dev/null || echo 0)" -gt 3 ]; then
+              give_up "the server ends as soon as it starts: what it wrote is above"
+            fi
+            if [ "$waited" -ge 2400 ]; then
+              give_up "after 40 minutes the site is not there: what the server wrote is above"
+            fi
+            sleep 5
+            waited=$((waited + 5))
+          done
+          # From here on the server is not followed: what it writes while it
+          # serves stays in "docker logs geoserver".
+          kill "$follower" 2>/dev/null || true
           if [ -n "$site" ]; then
-            # Over HTTPS, at the one address of the site. Port 80 only sends
-            # who comes to it over there.
-            docker run -d --name geoserver --restart unless-stopped -p 80:8080 -p 443:8443 \
-              -v /var/lib/geo:/data -v /var/lib/geo-tls:/tls:ro portfolio-geo \
-              geoserver -data /data -addr :8080 -https-addr :8443 \
-              -tls-cert /tls/cert.pem -tls-key /tls/key.pem -site "https://$site"
             say "serving https://$site"
           else
-            docker run -d --name geoserver --restart unless-stopped -p 80:8080 -v /var/lib/geo:/data portfolio-geo
             say "serving on port 80"
           fi
-          # What the server says as it starts, for whoever reads this from outside.
-          sleep 5
-          docker logs geoserver 2>&1 | tail -n 8 | sed 's/^/portfolio-geo: the server: /' || true
 
 Outputs:
   Url:

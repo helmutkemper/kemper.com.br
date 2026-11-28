@@ -224,31 +224,44 @@ if [ -n "$domain" ]; then
 		echo "          until it is given back:  RELEASE_ADDRESS=1 $down"
 	fi
 
-	# Where the names lead, as the resolvers of this machine see it. A name
-	# with a second address, or with one of the long kind (AAAA), would have
-	# Let's Encrypt knock at a door that is not the machine's.
-	leads_to() {
-		dig +short "$1" A 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+){3}$' | sort -u | tr '\n' ' ' | sed 's/ $//' || true
+	# Where the names lead. Let's Encrypt asks the servers of the domain
+	# themselves, so they are asked first: from the root down, past every
+	# cache (dig +trace). The resolvers of this machine, the ones a browser
+	# here uses, can go on giving an older answer for an hour or two after an
+	# entry is made; they are what is asked when the first way gives nothing,
+	# as on a network that does not let such questions through. A name with a
+	# second address, or with one of the long kind (AAAA), would have Let's
+	# Encrypt knock at a door that is not the machine's.
+	at_the_source() { # name, type: the values, in one line
+		dig +trace +nodnssec +time=3 +tries=1 "$1" "$2" 2>/dev/null |
+			awk -v name="$1." -v type="$2" 'tolower($1) == name && $3 == "IN" && $4 == type { print $5 }' |
+			sort -u | tr '\n' ' ' | sed 's/ $//' || true
 	}
-	long_kind() {
-		dig +short "$1" AAAA 2>/dev/null | grep ':' | sort -u | tr '\n' ' ' | sed 's/ $//' || true
+	seen_here() { # name, type: the values, in one line
+		dig +short "$1" "$2" 2>/dev/null | grep -E '^[0-9]+(\.[0-9]+){3}$|:' | sort -u | tr '\n' ' ' | sed 's/ $//' || true
 	}
 	astray=""
+	behind=""
 	for name in "$domain" "www.$domain"; do
-		now_at="$(leads_to "$name")"
-		also="$(long_kind "$name")"
+		locally="$(seen_here "$name" A)"
+		now_at="$(at_the_source "$name" A)"
+		[ -n "$now_at" ] || now_at="$locally"
+		also="$(at_the_source "$name" AAAA)"
+		[ -n "$also" ] || also="$(seen_here "$name" AAAA)"
 		if [ "$now_at" != "$address" ]; then
 			astray="$astray
   $name leads to ${now_at:-nothing}"
 		elif [ -n "$also" ]; then
 			astray="$astray
   $name also has an address of the long kind (AAAA: $also), which is not the machine's: remove that entry"
+		elif [ "$locally" != "$address" ]; then
+			behind="$behind $name"
 		fi
 	done
 	if [ -n "$astray" ]; then
 		cat >&2 <<END
 
-the names do not lead to $address yet, as seen from this machine:$astray
+the names do not lead to $address yet:$astray
 
 Where the names of the domain are kept (for a domain ending in .br, at
 registro.br), make these two entries, and leave no other of type A or AAAA
@@ -257,15 +270,17 @@ for the two names:
   $domain        type A    $address
   www.$domain    type A    $address
 
-Then run this again. It goes on when both of these show $address, which
-takes from minutes to some hours after the entries are saved:
-
-  dig +short $domain
-  dig +short www.$domain
+Then run this again. It goes on as soon as the servers of the domain answer
+$address for both names, which takes from minutes to some hours after the
+entries are saved.
 
 No machine was created, and nothing is being paid for but the address.
 END
 		exit 1
+	fi
+	if [ -n "$behind" ]; then
+		echo "names:    the servers of the domain answer $address, which is what Let's Encrypt asks. This machine still gets"
+		echo "          an older answer for$behind: a browser here may find the site only an hour or two from now"
 	fi
 fi
 
@@ -276,7 +291,11 @@ echo "code:     $repo_url at $ref (${remote_commit:0:12})"
 echo "machine:  $instance_type ($processor), ends itself after $hours hours; open to $cidr"
 certificate="false"
 insecure=""
+pin=""
 if [ -n "$domain" ]; then
+	# What waits for the site below goes to the address itself, whatever
+	# the resolvers of this machine still answer for the name.
+	pin="--resolve $domain:443:$address"
 	if [ "$test_certificate" = "1" ]; then
 		certificate="true"
 		# What waits for the site below has to take a certificate nobody trusts.
@@ -316,6 +335,7 @@ the machine is up and preparing the site:  $url
   what it is doing right now:              $status
 
 waiting for the site to answer (about ten minutes; Ctrl+C stops the waiting, not the machine)...
+after the first minutes the address shows the steps of the setup, in a browser too
 END
 
 # --- wait for the site ------------------------------------------------------------------
@@ -323,8 +343,8 @@ END
 started="$(date +%s)"
 deadline=$((started + wait_minutes * 60))
 last_note="$started"
-# shellcheck disable=SC2086 # $insecure is one option or none
-until curl --silent --fail --max-time 5 $insecure --output /dev/null "$url"; do
+# shellcheck disable=SC2086 # $insecure is one option or none, and $pin is two words or none
+until curl --silent --fail --max-time 5 $insecure $pin --output /dev/null "$url"; do
 	now="$(date +%s)"
 	if [ "$now" -ge "$deadline" ]; then
 		echo "the site did not answer in $wait_minutes minutes. The machine is still up, and still costs." >&2
@@ -333,7 +353,15 @@ until curl --silent --fail --max-time 5 $insecure --output /dev/null "$url"; do
 		exit 1
 	fi
 	if [ $((now - last_note)) -ge 60 ]; then
-		echo "  $(((now - started) / 60)) min: not answering yet"
+		# The server shows the steps of its setup before it has a site to
+		# show, and says so with the status 503.
+		# shellcheck disable=SC2086 # as above
+		code="$(curl --silent --max-time 5 --insecure $pin --output /dev/null --write-out '%{http_code}' "$url" 2>/dev/null || true)"
+		if [ "$code" = "503" ]; then
+			echo "  $(((now - started) / 60)) min: the server is setting itself up, and the address shows the steps"
+		else
+			echo "  $(((now - started) / 60)) min: not answering yet"
+		fi
 		last_note="$now"
 	fi
 	sleep 10

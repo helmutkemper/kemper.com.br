@@ -273,4 +273,6 @@ Other tools:
 In containers, on this machine:   docker compose up --build
 On AWS, from the public repository (it costs money while it is up; the README says how much):
   bash deploy/aws/up.sh       bash deploy/aws/status.sh       bash deploy/aws/down.sh
+or all of it from one menu, which also removes everything from AWS when the site is not needed any more:
+  bash deploy/aws/menu.sh
 EOF

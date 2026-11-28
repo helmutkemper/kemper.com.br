@@ -2179,15 +2179,25 @@ bash deploy/aws/status.sh      # what the machine is doing, in its own words
 bash deploy/aws/down.sh        # deletes everything, and checks that nothing is left
 
 DOMAIN=example.com bash deploy/aws/up.sh     # the same, at https://example.com (see "With a name, over HTTPS")
+
+bash deploy/aws/menu.sh        # all of it from one menu, and everything removed when the site is not needed any more
 ```
 
 `up.sh` creates one CloudFormation stack (`deploy/aws/stack.yaml`): a firewall
 rule that lets port 80 in, and one machine with a 30 GB disk. There is no SSH
 key, no permission given to the machine, and no fixed address unless the site
 is given a name. When it starts, the
-machine installs Docker, clones the public repository, builds the image, runs
-`geosetup` (the extract comes straight from Geofabrik to it) and
-serves the site. `up.sh` needs the AWS CLI with credentials, and the code
+machine installs Docker, clones the public repository, builds the image and
+starts the server, which sets itself up (the extract comes straight from
+Geofabrik to it) and then serves the site. From the moment the server
+starts, some minutes in, the address answers: with the page of the setup and
+its steps while the data is fetched and built, with the site after. The
+machine follows what the server writes, and `status.sh` shows it. If the map
+of the city cannot be fetched, the machine starts the server again without
+it, and the site draws its map from the internet; anything else that fails,
+the server tries again by itself; and if after 40 minutes there is no site,
+or the server ends as soon as it starts, the machine says so and ends itself
+in 30 minutes. `up.sh` needs the AWS CLI with credentials, and the code
 pushed: the machine builds what is in the repository, not what is in this
 folder, and the script says so when the two differ. A repository that cannot
 be read without a login is refused before anything is created.
@@ -2237,6 +2247,51 @@ not read from here yet: the machine is not given the key for it. The system
 image is looked up when the stack is created, so `up.sh` run again weeks
 later may replace the machine, which then prepares everything again.
 
+### From a menu
+
+```sh
+bash deploy/aws/menu.sh
+```
+
+One screen for all of the above, for whoever would rather choose than
+remember. It speaks Portuguese, the language of who it was made for. At the
+top it says what there is on AWS at that moment and what of it is being paid
+for: the machine, the fixed address, both, or nothing. Below, by number: see
+what the machine is doing, bring the site up, take it down, give the fixed
+address back, remove everything, log in, install or update the AWS CLI, and
+the choices. It does nothing to AWS that the three scripts do not do: it
+asks, calls them and shows what they say.
+
+- **The choices are kept.** The name of the site, the machine and the hours
+  are asked once and kept in `~/.portfolio-geo-aws`, a file of `NAME=value`
+  lines with nothing secret in it. The machine, before any is chosen, is
+  the `t4g.small`: the smallest one the site was brought up on.
+- **Removing everything is one choice,** the fifth, for when the site is
+  not needed any more. It asks for a word to be typed, deletes the stack,
+  gives the fixed address back, and then looks over the region for anything
+  of the kinds a site like this could leave: machines, disks, reserved
+  addresses, copies of disks. Whatever it finds it shows, the site's or
+  not, and touches none of it. It says what it cannot see, other regions
+  and other services, and where all of it is seen: the bill.
+- **A fixed address given back leaves the domain pointing at it.** AWS hands
+  the address to the next one who asks, and whoever gets it answers at the
+  names of the domain, and could have a certificate for them. So the menu,
+  and `down.sh`, say it each time: remove the two entries of the domain.
+- **Installing the AWS CLI** fetches the installer Amazon publishes for the
+  system, a package on a Mac and an archive on Linux, and runs it, which
+  asks for the password of the computer. On a Mac the package is installed
+  only if it shows as signed by Amazon Web Services.
+- **Ctrl+C in the middle of a step** stops the step, not the machine on AWS,
+  and comes back to the menu; at the menu it leaves.
+
+How it was checked: by typing into it, with the same stand-ins as the
+scripts and a few more, for the system it runs on and for what installs a
+program: 130 checks. Of 17 deliberate mistakes, 16 made a check fail; the
+last one showed two words the code did not need, and they were taken out.
+Not run: on macOS, whose bash is an older one (the menu uses nothing that
+needs a newer one, but that was read, not run); against AWS; and the
+installer of Amazon itself.
+
 ### With a name, over HTTPS
 
 ```sh
@@ -2258,7 +2313,13 @@ kept:
    anything. While either name leads elsewhere, to two addresses, or also
    has an address of the long kind (AAAA), it says which, and stops. Let's
    Encrypt gives the certificate to whoever answers at the names: a machine
-   that is not there yet would be paid for and get none.
+   that is not there yet would be paid for and get none. It asks the
+   servers of the domain themselves, from the root down (`dig +trace`), as
+   Let's Encrypt does: the resolvers of one's own network can go on giving
+   the old answer for an hour or two after the entries are made, and are
+   asked only when the first way gives nothing. When they are behind, the
+   run says so and goes on, and waits for the site at the fixed address
+   itself; a browser on that network finds the site when they catch up.
 3. **Once they lead to the address, the run goes on as always**, and the
    machine does three things more as it starts. It waits until the fixed
    address is its own; it asks Let's Encrypt for the certificate, with
@@ -2298,37 +2359,61 @@ two entries have to be made again.
   the name of the stack and `-address` in its `Name`. Another `STACK` is
   another address.
 
-How this was checked: without AWS. The template passes `cfn-lint`. The three
-scripts were run against a stand-in for the `aws` command that answers like
-the real one in each situation they handle: no credentials, a private
-repository, a stack left by a failed attempt, a machine that ended itself, a
-site that never answers, something left behind after deletion. The script the
-machine runs at its first start was taken out of the template and run with
-real Docker and stand-ins for `dnf`, `git` and `shutdown`: with the package
-manager busy twice, with the map out of reach (the site came up on port 80,
-drawing its map from the internet) and with no extract to be had (it stopped,
-and moved its own end to 30 minutes). What no stand-in can show is AWS
-itself: the first real `up.sh` is the test of the template, of Amazon Linux,
-of the build of the image on that machine, and of the ten minutes.
+How this was checked. Once on AWS itself, and the rest without it.
 
-The site with a name was checked the same way, and no further. The three
-scripts, against stand-ins for `aws`, `curl` and `dig`: 154 checks, among
-them every way the names can fail to lead to the address, a stack that is
-up under another name, an address that cannot be reserved or given back,
-and, without `DOMAIN`, the same questions to AWS and the same words as the
-scripts had before. The script of the machine, taken out of the template and
-run as root with real Docker: 58 checks. The image there is a stand-in made
-without the network, with the programs of this repository, the same user
-and the same command; Let's Encrypt is a stand-in that leaves the files as
-certbot does, links included, signed in three steps; the address service of
-the machine is another. With them the server came up in its container over
-HTTPS, read the certificate from the folder that is its own, answered in
-HTTP/2 with the certificate verified, and sent port 80 and the name with
-`www` to the site; an address that never became the machine's, and a
-certificate refused, ended the script before anything was built, with its
-end moved to 30 minutes. Not run: AWS, Let's Encrypt and certbot
-themselves, the entries of a real domain, and the bash of macOS, which is
-older than the one the scripts were run with.
+On 27 November 2026 the scripts were run for real, by the author, with the
+name of this site: the template, the fixed address, the two entries at
+registro.br, the certificate of Let's Encrypt asked for by certbot from its
+image, and the site at its name over HTTPS, the map drawn from the file on
+the machine. On the `t4g.large` the site answered some seven minutes after
+the machine started. That run was of the script as it was then, which
+filled the data folder with `geosetup` before starting the server: the
+server setting itself up, with the page of the setup at the address
+meanwhile, has run in a container but not on AWS yet. Two mistakes came out
+of that day and are mended: `up.sh` asked the resolvers of the machine it
+runs on where the names lead, which were an hour behind the servers of the
+domain; and its first mending wrote over the variable that held the folder
+of the script, so that the template was not found. The stand-in for `aws`
+took any path for a template; it refuses one that is no file now.
+
+Without AWS: the template passes `cfn-lint`, and the scripts `shellcheck`.
+The three scripts were run against stand-ins for `aws`, `curl`, `dig` and
+the clock that answer like the real ones in each situation they handle: 189
+checks, among them no credentials, a private repository, a stack left by a
+failed attempt, a machine that ended itself, a site that never answers or
+that is still setting itself up, something left behind after deletion,
+every way the names can fail to lead to the address, the servers of the
+domain and the resolvers of the machine saying different things, a stack
+that is up under another name, an address that cannot be reserved or given
+back, and, without `DOMAIN`, the same questions to AWS and the same words as
+the scripts had before the site could have a name.
+
+The script the machine runs at its first start was taken out of the template
+and run as root with real Docker: 110 checks, in ten situations. The image
+there is a stand-in made without the network, with the programs of this
+repository, the same user and the same command; Let's Encrypt is a stand-in
+that leaves the files as certbot does, links included, signed in three
+steps; the address service of the machine, `dnf`, `git` and `shutdown` are
+others; and the extract is a small one left where the server looks for one
+before it asks the internet. With them: the server set itself up in its
+container and served, on port 80 and, with a name, over HTTPS in HTTP/2
+with the certificate verified, port 80 and the name with `www` sent to the
+site; with nothing to build from, the address showed the page of the setup
+and its steps, the server said what failed and that it would try again, and
+when the extract was put there it went on by itself to the site; with the
+map out of reach, the machine started the server again without it; with
+nothing to build from, ever, it gave up after its 40 minutes; with a key
+that was not the certificate's, or a Docker that would not start the
+server, it gave up at once; and an address that never became the machine's,
+or a certificate refused, ended the script before anything was built. In
+all of these that fail, the end of the machine was moved to 30 minutes. Of
+44 deliberate mistakes put into the scripts and the template, 42 made a
+check fail at once, and the two that did not got a check that does.
+
+Not run: the map cut out of the Protomaps basemap inside the stand-in image
+(on AWS it was), the server setting itself up on AWS, and the bash of
+macOS in every branch of the scripts, though the ones taken on 27 November
+ran on it.
 
 ## Where the questions have answers
 

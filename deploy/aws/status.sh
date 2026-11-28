@@ -28,14 +28,19 @@ command -v aws >/dev/null 2>&1 || fail "aws is not installed"
 aws sts get-caller-identity --query Account --output text >/dev/null 2>&1 ||
 	fail "the AWS CLI has no working credentials: run \"aws configure\" (or \"aws sso login\") first"
 
-# reserved says whether a fixed address is kept for the site of this stack.
+# reserved says whether a fixed address is kept for the site of this stack,
+# and leaves it in fixed_address.
+fixed_address=""
 reserved() {
 	local allocation address
 	read -r allocation address <<<"$(aws --region "$region" ec2 describe-addresses \
 		--filters "Name=tag:Name,Values=$stack-address" \
 		--query 'Addresses[0].[AllocationId, PublicIp]' --output text 2>/dev/null || true)"
 	case "$allocation" in
-	eipalloc-*) echo "address:  $address is reserved for the site: US\$0.005 an hour while it is kept, machine or no machine (RELEASE_ADDRESS=1 with down.sh gives it back)" ;;
+	eipalloc-*)
+		fixed_address="$address"
+		echo "address:  $address is reserved for the site: US\$0.005 an hour while it is kept, machine or no machine (RELEASE_ADDRESS=1 with down.sh gives it back)"
+		;;
 	esac
 }
 
@@ -62,15 +67,39 @@ fi
 
 read -r state launched <<<"$(aws --region "$region" ec2 describe-instances --instance-ids "$instance" \
 	--query 'Reservations[0].Instances[0].[State.Name, LaunchTime]' --output text 2>/dev/null || echo "gone -")"
-echo "machine:  $instance: $state, started $launched"
+# A machine that ended a while ago is not known to AWS any more, and the
+# question about it comes back with nothing.
+case "$state" in
+'' | None) state="gone" ;;
+esac
+case "$launched" in
+'' | None | -) echo "machine:  $instance: $state" ;;
+*) echo "machine:  $instance: $state, started $launched" ;;
+esac
+# A site with a name is asked at its fixed address, whatever the resolvers
+# of this machine answer for the name: they can be an hour or two behind.
+pin=""
+if [ "${url#https://}" != "$url" ] && [ -n "$fixed_address" ]; then
+	name="${url#https://}"
+	pin="--resolve ${name%%/*}:443:$fixed_address"
+fi
 case "$state" in
 pending | running)
-	if curl --silent --fail --max-time 5 --output /dev/null "$url"; then
+	# shellcheck disable=SC2086 # $pin is two words or none
+	if curl --silent --fail --max-time 5 $pin --output /dev/null "$url"; then
 		echo "site:     $url answers"
-	elif [ "${url#https://}" != "$url" ] && curl --silent --fail --max-time 5 --insecure --output /dev/null "$url"; then
+	elif [ "${url#https://}" != "$url" ] && curl --silent --fail --max-time 5 $pin --insecure --output /dev/null "$url"; then
 		echo "site:     $url answers, with a certificate that is not trusted here: a test certificate, if that is what was asked for"
 	else
-		echo "site:     $url does not answer yet"
+		# The server shows the steps of its setup before it has a site to
+		# show, and says so with the status 503.
+		# shellcheck disable=SC2086 # $pin is two words or none
+		code="$(curl --silent --max-time 5 $pin --insecure --output /dev/null --write-out '%{http_code}' "$url" 2>/dev/null || true)"
+		if [ "$code" = "503" ]; then
+			echo "site:     $url is setting itself up: the address shows the steps meanwhile"
+		else
+			echo "site:     $url does not answer yet"
+		fi
 	fi
 	echo
 	echo "the last $lines lines the machine wrote (they arrive with a delay of a minute or so):"

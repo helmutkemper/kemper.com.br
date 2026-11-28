@@ -529,40 +529,57 @@ func TestServerOverHTTPSStops(t *testing.T) {
 	cert, key, _ := aroundNow(t, "127.0.0.1")
 	// Two addresses the test chooses, to see each one taken for what it is
 	// for: both are held at once, so that they are two, and then let go.
+	// Other tests run beside this one and take addresses too: when one of
+	// them takes a chosen address before the server does, others are chosen.
 	var chosen [2]string
-	var held [2]net.Listener
-	for i := range held {
-		var err error
-		if held[i], err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
-			t.Fatal(err)
-		}
-		chosen[i] = held[i].Addr().String()
-	}
-	for _, listener := range held {
-		listener.Close()
-	}
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
-	listening := make(chan [2]net.Addr, 1)
-	ended := make(chan error, 1)
-	go func() {
-		ended <- run(ctx, options{dataDir: dataDir, addr: chosen[0], httpsAddr: chosen[1], tlsCert: cert, tlsKey: key}, never,
-			func(plain, secure net.Addr) { listening <- [2]net.Addr{plain, secure} })
-	}()
 	var at [2]net.Addr
-	select {
-	case at = <-listening:
-	case err := <-ended:
-		t.Fatalf("the server did not start: %v", err)
+	var ended chan error
+	var stop context.CancelFunc
+	for attempt := 1; ; attempt++ {
+		var held [2]net.Listener
+		for i := range held {
+			var err error
+			if held[i], err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+				t.Fatal(err)
+			}
+			chosen[i] = held[i].Addr().String()
+		}
+		for _, listener := range held {
+			listener.Close()
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		listening := make(chan [2]net.Addr, 1)
+		ended = make(chan error, 1)
+		go func() {
+			ended <- run(ctx, options{dataDir: dataDir, addr: chosen[0], httpsAddr: chosen[1], tlsCert: cert, tlsKey: key}, never,
+				func(plain, secure net.Addr) { listening <- [2]net.Addr{plain, secure} })
+		}()
+		select {
+		case at = <-listening:
+			stop = cancel
+		case err := <-ended:
+			cancel()
+			if attempt < 5 && strings.Contains(err.Error(), "address already in use") {
+				continue
+			}
+			t.Fatalf("the server did not start: %v", err)
+		}
+		break
 	}
+	defer stop()
 	if at[0].String() != chosen[0] || at[1] == nil || at[1].String() != chosen[1] {
 		t.Fatalf("asked for %s without HTTPS and %s with, the server took %v and %v", chosen[0], chosen[1], at[0], at[1])
 	}
-	for _, address := range at {
+	// A connection to each address, left open and silent. A server that
+	// stops closes the ones it has; whether the address answers afterwards
+	// would say nothing, since another test may have taken it by then.
+	var open [2]net.Conn
+	for i, address := range at {
 		for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 			connection, err := net.DialTimeout("tcp", address.String(), time.Second)
 			if err == nil {
-				connection.Close()
+				open[i] = connection
+				defer connection.Close()
 				break
 			}
 			if time.Now().After(deadline) {
@@ -570,6 +587,8 @@ func TestServerOverHTTPSStops(t *testing.T) {
 			}
 		}
 	}
+	// The servers have to have taken the connections before they are stopped.
+	time.Sleep(100 * time.Millisecond)
 	stop()
 	select {
 	case err := <-ended:
@@ -579,10 +598,12 @@ func TestServerOverHTTPSStops(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the server did not stop")
 	}
-	for i, address := range at {
-		if connection, err := net.DialTimeout("tcp", address.String(), time.Second); err == nil {
-			connection.Close()
-			t.Errorf("address %d of 2, %s, still answers after the server stopped", i+1, address)
+	for i, connection := range open {
+		// Well before the five seconds after which a server tires of a
+		// visitor who says nothing.
+		connection.SetReadDeadline(time.Now().Add(2 * time.Second))
+		if _, err := connection.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Errorf("address %d of 2, %s: the connection is still open after the server stopped (%v)", i+1, at[i], err)
 		}
 	}
 }
@@ -675,28 +696,37 @@ func TestServerRefusesBadHTTPS(t *testing.T) {
 		stop()
 	}
 
-	// The address for HTTPS is somebody's: the other one, already taken, is let go.
+	// The address for HTTPS is somebody's: the other one, already taken, is
+	// let go. Other tests run beside this one, and one of them may take that
+	// address the moment it is free: a server that keeps it, keeps it every
+	// time, so this is looked at up to three times, with other addresses.
 	taken, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer taken.Close()
-	free, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mine := free.Addr().String()
-	free.Close()
-	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
-	defer stop()
-	if err := run(ctx, options{dataDir: empty, addr: mine, httpsAddr: taken.Addr().String(), tlsCert: cert, tlsKey: key}, never, none); err == nil {
-		t.Error("an address for HTTPS that is taken: the server ran")
-	}
-	again, err := net.Listen("tcp", mine)
-	if err != nil {
-		t.Errorf("the address without HTTPS was kept by a server that did not run: %v", err)
-	} else {
-		again.Close()
+	for attempt := 1; ; attempt++ {
+		free, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		mine := free.Addr().String()
+		free.Close()
+		ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		err = run(ctx, options{dataDir: empty, addr: mine, httpsAddr: taken.Addr().String(), tlsCert: cert, tlsKey: key}, never, none)
+		stop()
+		if err == nil {
+			t.Error("an address for HTTPS that is taken: the server ran")
+		}
+		again, err := net.Listen("tcp", mine)
+		if err == nil {
+			again.Close()
+			break
+		}
+		if attempt == 3 {
+			t.Errorf("the address without HTTPS was kept by a server that did not run: %v", err)
+			break
+		}
 	}
 	if _, err := os.Stat(empty); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the data folder was made: %v", err)

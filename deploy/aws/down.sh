@@ -84,7 +84,8 @@ eipalloc-*)
 	if [ "$release" = "1" ]; then
 		aws --region "$region" ec2 release-address --allocation-id "$allocation" ||
 			fail "the address $address was not given back: see it in the EC2 console, region $region, under Elastic IPs"
-		echo "the address $address was given back: it costs nothing more. The next one will be another, and the entries of the domain will have to be made again"
+		echo "the address $address was given back: it costs nothing more. The next one will be another, and the entries of the domain will have to be made again."
+		echo "  Remove the two entries of the domain now: AWS may hand this address to somebody else, who would then answer at the names"
 	else
 		echo "the address $address stays reserved, so that the names of the domain go on leading to the site: it costs"
 		echo "  US\$0.005 an hour (about US\$3.60 a month) while it is kept. To give it back:  ${others}RELEASE_ADDRESS=1 bash \"$0\""
