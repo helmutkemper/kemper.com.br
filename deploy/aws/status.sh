@@ -72,9 +72,22 @@ read -r state launched <<<"$(aws --region "$region" ec2 describe-instances --ins
 case "$state" in
 '' | None) state="gone" ;;
 esac
+# When it ends was set as it started, by the hours the stack was asked for.
+hours="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
+	--query "Stacks[0].Parameters[?ParameterKey=='HoursToLive'].ParameterValue" --output text 2>/dev/null || true)"
+case "$hours" in
+0) ends="; it does not end itself: it stays, and costs, until down.sh" ;;
+'' | *[!0-9]*) ends="" ;;
+*) ends="; it ends itself $hours hours after that" ;;
+esac
 case "$launched" in
 '' | None | -) echo "machine:  $instance: $state" ;;
-*) echo "machine:  $instance: $state, started $launched" ;;
+*)
+	case "$state" in
+	pending | running) echo "machine:  $instance: $state, started $launched$ends" ;;
+	*) echo "machine:  $instance: $state, started $launched" ;;
+	esac
+	;;
 esac
 # A site with a name is asked at its fixed address, whatever the resolvers
 # of this machine answer for the name: they can be an hour or two behind.

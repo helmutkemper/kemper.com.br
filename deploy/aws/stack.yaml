@@ -4,8 +4,9 @@ Description: >-
   the image and starts the server, which fetches the data, showing its steps
   at its address, and then serves the site: on port 80, or, given the name
   of the site, over HTTPS with a certificate of Let's Encrypt. The
-  machine ends itself after a number of hours, and deleting the stack
-  deletes all that the stack created. Used by up.sh, status.sh and down.sh.
+  machine ends itself after a number of hours, unless it is asked to stay,
+  and deleting the stack deletes all that the stack created. Used by up.sh,
+  status.sh and down.sh.
 
 Parameters:
   RepoUrl:
@@ -34,9 +35,12 @@ Parameters:
   HoursToLive:
     Type: Number
     Default: 6
-    MinValue: 1
+    MinValue: 0
     MaxValue: 72
-    Description: The machine shuts down, which terminates it, this many hours after it starts.
+    Description: >-
+      The machine shuts down, which terminates it, this many hours after it
+      starts. With 0 it does not: it stays, and costs, until the stack is
+      deleted.
   AllowedCidr:
     Type: String
     Default: 0.0.0.0/0
@@ -154,8 +158,13 @@ Resources:
 
           # First of all, the end: whatever happens below, and even if nobody
           # deletes the stack, the machine stops costing after this long.
-          shutdown -h +$((${HoursToLive} * 60))
-          say "this machine ends itself in ${HoursToLive} hours"
+          # Unless it was asked to stay: then deleting the stack is its end.
+          if [ "${HoursToLive}" -gt 0 ]; then
+            shutdown -h +$((${HoursToLive} * 60))
+            say "this machine ends itself in ${HoursToLive} hours"
+          else
+            say "this machine does not end itself: it stays, and costs, until the stack is deleted"
+          fi
           # And sooner if what follows fails: a machine without the site is
           # of no use, and half an hour is enough to read here what happened.
           trap 'say "failed: this machine ends itself in 30 minutes"; shutdown -c || true; shutdown -h +30' ERR

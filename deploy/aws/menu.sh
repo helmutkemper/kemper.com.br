@@ -32,7 +32,8 @@ stack="${STACK:-portfolio-geo}"
 settings_file="${PORTFOLIO_GEO_SETTINGS:-$HOME/.portfolio-geo-aws}"
 
 # The choices, as they are before any is made. The machine is the smallest
-# one the site was brought up on.
+# one the site was brought up on. The hours are those after which the
+# machine ends itself; with 0 it does not, and stays until it is taken down.
 domain=""
 machine="t4g.small"
 hours="6"
@@ -77,7 +78,7 @@ load_settings() {
 	local name value
 	while IFS='=' read -r name value; do
 		case "$name" in
-		DOMAIN) domain="$value" ;;
+		DOMAIN) domain="$(printf '%s' "$value" | tr '[:upper:]' '[:lower:]')" ;;
 		MACHINE) machine="$value" ;;
 		HOURS) hours="$value" ;;
 		TEST_CERTIFICATE) test_certificate="$value" ;;
@@ -85,8 +86,10 @@ load_settings() {
 	done <"$settings_file"
 	# A file written by hand may hold anything: what is not understood is not kept.
 	case "$hours" in
-	'' | *[!0-9]*) hours="6" ;;
+	'' | *[!0-9]* | ????*) hours="6" ;;
 	esac
+	hours=$((10#$hours))
+	[ "$hours" -le 72 ] || hours="6"
 	case "$test_certificate" in
 	0 | 1) ;;
 	*) test_certificate="0" ;;
@@ -133,15 +136,19 @@ needs_aws() {
 }
 
 # look_up reads from AWS what the head of the menu shows: the stack, the
-# machine and the fixed address.
+# machine and the fixed address. The name the site is up with is taken from
+# its address: https://name/ is a site with a name, and anything else is the
+# address of the machine itself, of a site without one.
 stack_status=""
 machine_state=""
 machine_type=""
 site_url=""
+site_name=""
+site_hours=""
 fixed_address=""
 fixed_allocation=""
 look_up() {
-	stack_status="" machine_state="" machine_type="" site_url="" fixed_address="" fixed_allocation=""
+	stack_status="" machine_state="" machine_type="" site_url="" site_name="" site_hours="" fixed_address="" fixed_allocation=""
 	stack_status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
 		--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
 	[ "$stack_status" != "None" ] || stack_status=""
@@ -161,6 +168,20 @@ look_up() {
 		pending | running | stopping | stopped) ;;
 		*) machine_state="" ;;
 		esac
+		case "$site_url" in
+		https://*)
+			site_name="${site_url#https://}"
+			site_name="${site_name%%/*}"
+			;;
+		esac
+		# The hours the machine was started with: what is not a number is not known.
+		if [ -n "$machine_state" ]; then
+			site_hours="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
+				--query "Stacks[0].Parameters[?ParameterKey=='HoursToLive'].ParameterValue" --output text 2>/dev/null || true)"
+			case "$site_hours" in
+			'' | *[!0-9]*) site_hours="" ;;
+			esac
+		fi
 	fi
 	read -r fixed_allocation fixed_address <<<"$(aws --region "$region" ec2 describe-addresses \
 		--filters "Name=tag:Name,Values=$stack-address" \
@@ -192,6 +213,11 @@ head_of_menu() {
 		echo " Site:     fora do ar; não há máquina"
 	elif [ -n "$machine_state" ]; then
 		echo " Site:     máquina $machine_type ligada ($machine_state): $site_url"
+		case "$site_hours" in
+		'') ;;
+		0) echo " Prazo:    nenhum: fica ligada, e custando, até ser derrubada" ;;
+		*) echo " Prazo:    desliga-se sozinha $site_hours horas depois de ligada" ;;
+		esac
 		paying="a máquina"
 	else
 		echo " Site:     fora do ar; a máquina já se desligou e ficou só a pilha vazia, que não custa (a opção 3 limpa)"
@@ -201,6 +227,12 @@ head_of_menu() {
 		if [ -n "$paying" ]; then paying="$paying e o IP fixo"; else paying="só o IP fixo"; fi
 	else
 		echo " IP fixo:  nenhum"
+	fi
+	# The names of a domain lead to the fixed address, and a machine that was
+	# brought up without the name of the site is not at it.
+	if [ -n "$machine_state" ] && [ -z "$site_name" ] && [ -n "$fixed_address" ]; then
+		echo " Atenção:  a máquina está no ar sem o nome do site, fora do IP fixo: o domínio que aponta"
+		echo "           para $fixed_address não responde. A opção 2 corrige."
 	fi
 	echo " Cobrando agora:  ${paying:-nada do site}"
 }
@@ -232,7 +264,11 @@ describe_choices() {
 		echo "  nome do site:   nenhum  (o site fica no endereço da máquina, sem HTTPS)"
 	fi
 	echo "  máquina:        $machine"
-	echo "  desliga-se em:  $hours horas"
+	if [ "$hours" = "0" ]; then
+		echo "  prazo:          nenhum: fica ligada, e custando, até ser derrubada"
+	else
+		echo "  desliga-se em:  $hours horas"
+	fi
 	if [ -n "$domain" ] && [ "$test_certificate" = "1" ]; then
 		echo "  certificado:    de TESTE (os navegadores recusam)"
 	fi
@@ -256,15 +292,17 @@ change_choices() {
 	3) machine="t4g.large" ;;
 	*) machine="$answer" ;;
 	esac
-	ask "Horas até a máquina se desligar sozinha, de 1 a 72 [$hours]: "
+	echo "Prazo: horas até a máquina se desligar sozinha, de 1 a 72; ou 0, sem prazo: fica ligada"
+	echo "até ser derrubada, para um site que tem de estar lá dia e noite."
+	ask "Horas [$hours]: "
 	case "$answer" in
 	'') ;;
-	*[!0-9]*) echo "  \"$answer\" não é um número: ficam $hours horas" ;;
+	*[!0-9]* | ????*) echo "  \"$answer\" não é um número de 0 a 72: ficam $hours" ;;
 	*)
-		if [ "$answer" -ge 1 ] && [ "$answer" -le 72 ]; then
-			hours="$answer"
+		if [ "$((10#$answer))" -le 72 ]; then
+			hours="$((10#$answer))"
 		else
-			echo "  fora de 1 a 72: ficam $hours horas"
+			echo "  fora de 0 a 72: ficam $hours"
 		fi
 		;;
 	esac
@@ -283,9 +321,39 @@ change_choices() {
 	describe_choices
 }
 
+# in_short says a site in one line: its name, its machine and its end.
+in_short() {
+	local name="$1" end="sem prazo"
+	[ -n "$name" ] || name="sem nome"
+	case "$3" in
+	0) ;;
+	'') end="prazo não lido" ;;
+	*) end="desliga-se em $3 horas" ;;
+	esac
+	echo "$name, $2, $end"
+}
+
+# bring_up goes by what the head of the menu has just read from AWS.
 bring_up() {
 	needs_aws || return
 	echo
+	# A fixed address is reserved for the names of a domain to lead to, and
+	# only a site with a name is put at it: without the name, the machine
+	# comes up elsewhere and the domain leads to nothing.
+	if [ -z "$domain" ] && [ -n "$fixed_address" ]; then
+		echo "Há um IP fixo reservado ($fixed_address), e as opções não têm o nome do site."
+		echo "Sem o nome, a máquina sobe em outro IP, sem HTTPS, e o domínio que aponta para o IP fixo"
+		echo "fica fora do ar."
+		ask "Nome do site, sem www (Enter = subir sem nome assim mesmo): "
+		case "$answer" in
+		'' | -) ;;
+		*)
+			domain="$(printf '%s' "$answer" | tr '[:upper:]' '[:lower:]')"
+			save_settings
+			;;
+		esac
+		echo
+	fi
 	echo "Subir o site com estas opções:"
 	describe_choices
 	echo
@@ -304,6 +372,30 @@ bring_up() {
 	# A test certificate is of a site with a name: without one, none is asked for.
 	local kind="$test_certificate"
 	[ -n "$domain" ] || kind="0"
+	# The machine asks for its certificate, starts its server and sets its
+	# end once, as it starts: one that is on cannot be given another name,
+	# another size or another end. It is taken down first, and the fixed
+	# address stays. Hours that could not be read are not held against it:
+	# up.sh looks again, and says.
+	if [ -n "$machine_state" ] && { [ "$site_name" != "$domain" ] || [ "$machine_type" != "$machine" ] ||
+		{ [ -n "$site_hours" ] && [ "$site_hours" != "$hours" ]; }; }; then
+		echo "Já há uma máquina no ar, e ela não é a que as opções pedem:"
+		echo "  no ar:   $(in_short "$site_name" "$machine_type" "$site_hours")"
+		echo "  pedida:  $(in_short "$domain" "$machine" "$hours")"
+		echo "Uma máquina no ar não muda de nome, de tamanho nem de prazo: é preciso derrubá-la e subir"
+		echo "outra. O IP fixo, se houver, continua reservado."
+		if [ -n "$domain" ] && [ "$kind" = "0" ]; then
+			echo "A máquina nova pede outro certificado, e o Let's Encrypt dá 5 por semana para o mesmo nome."
+		fi
+		confirmed "Derrubar essa máquina e subir a nova?" || return
+		echo
+		if ! run_script down; then
+			echo
+			echo "A máquina não foi derrubada: nada foi subido. O que houve está dito acima."
+			return
+		fi
+		echo
+	fi
 	run_script up DOMAIN="$domain" INSTANCE_TYPE="$machine" HOURS_TO_LIVE="$hours" TEST_CERTIFICATE="$kind"
 }
 
@@ -544,7 +636,7 @@ while true; do
   5) APAGAR TUDO da AWS e conferir que não sobrou nada
   6) Entrar na conta da AWS (login)
   7) Instalar ou atualizar o AWS CLI
-  8) Opções: nome do site, máquina, horas
+  8) Opções: nome do site, máquina, prazo
   0) Sair
 END
 	ask "Escolha: "

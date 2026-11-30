@@ -2216,13 +2216,31 @@ A demonstration of three hours is about 35 cents of a dollar. The cost worth
 guarding against is the machine nobody remembered: about US$ 80 a month. So:
 
 - the first thing the machine does is schedule its own end, `HOURS_TO_LIVE`
-  hours ahead (6 unless said otherwise). A shutdown from inside terminates
-  it, disk included;
+  hours ahead (6 unless said otherwise, 72 at most). A shutdown from inside
+  terminates it, disk included;
 - if preparing the site fails, it ends itself in 30 minutes instead;
 - `down.sh` deletes the stack and then asks AWS for any machine, disk or
   firewall rule that still carries the name of the stack. It ends with
   "nothing is left", or with the list of what is. The one thing it keeps,
   and says it keeps, is the fixed address of a site with a name.
+
+A site that has to be found day and night is the other case, and is asked
+for in so many words: `HOURS_TO_LIVE=0`. The machine then sets no end for
+itself and stays until `down.sh`; one that fails to prepare the site still
+ends itself in 30 minutes. `up.sh` says it before and after, `status.sh`
+says it beside the machine, and the menu says it at its top, each time it
+is opened. The cost is then the month's. A `t4g.small`, which the South of
+Brazil was served from, was US$ 0.0268 an hour in São Paulo in November
+2026: about US$ 20 a month, and US$ 3.65 more for the address, and the
+disk.
+
+A machine that is up is left as it is. `up.sh` run again for the same site
+creates nothing and only waits for the site again: it does not ask
+CloudFormation a second time, because the system image is looked up at each
+asking, and a newer one, which Amazon publishes every few weeks, would
+replace the machine, and the site and its certificate with it. Run for
+another kind of machine or another end, as for another name, it says what
+is up and stops: `down.sh` first.
 
 São Paulo is the default because the people looking at the page are in
 Brazil; `AWS_REGION=us-east-1` is cheaper and farther. The 8 GB are for the
@@ -2243,9 +2261,9 @@ six months.
 
 Limits: without `DOMAIN`, plain HTTP, on the address of the machine; open
 to anyone unless `ALLOWED_CIDR` says otherwise. The count of the visits is
-not read from here yet: the machine is not given the key for it. The system
-image is looked up when the stack is created, so `up.sh` run again weeks
-later may replace the machine, which then prepares everything again.
+not read from here yet: the machine is not given the key for it. A machine
+that stays is not kept up to date: its system is the one of the day it
+started, and so is its certificate.
 
 ### From a menu
 
@@ -2265,7 +2283,22 @@ asks, calls them and shows what they say.
 - **The choices are kept.** The name of the site, the machine and the hours
   are asked once and kept in `~/.portfolio-geo-aws`, a file of `NAME=value`
   lines with nothing secret in it. The machine, before any is chosen, is
-  the `t4g.small`: the smallest one the site was brought up on.
+  the `t4g.small`: the smallest one the site was brought up on. The hours
+  are those after which the machine ends itself; 0 is a machine that stays,
+  and the top of the menu then says so, with the words "e custando".
+- **A site with a name is not brought up without it by oversight.** When
+  a fixed address is reserved and the choices have no name, bringing the
+  site up asks for the name first: without it the machine comes up at
+  another address, with no HTTPS, and the names of the domain lead to
+  nothing. Enter at the question still brings it up without one. And the
+  top says so whenever a machine is up without a name while a fixed address
+  is reserved.
+- **A machine that is up and is not the one the choices ask for is
+  replaced, asked.** Another name, another machine or another end: the menu
+  shows the two side by side and, on a yes, takes the one down and brings
+  the other up, keeping the fixed address. It says that the new one asks
+  for another certificate, of the five a week. A machine that is up as the
+  choices ask is left alone.
 - **Removing everything is one choice,** the fifth, for when the site is
   not needed any more. It asks for a word to be typed, deletes the stack,
   gives the fixed address back, and then looks over the region for anything
@@ -2286,11 +2319,18 @@ asks, calls them and shows what they say.
 
 How it was checked: by typing into it, with the same stand-ins as the
 scripts and a few more, for the system it runs on and for what installs a
-program: 130 checks. Of 17 deliberate mistakes, 16 made a check fail; the
-last one showed two words the code did not need, and they were taken out.
-Not run: on macOS, whose bash is an older one (the menu uses nothing that
-needs a newer one, but that was read, not run); against AWS; and the
-installer of Amazon itself.
+program: 228 checks. Of 58 deliberate mistakes, 55 made a check fail. Two
+showed words the code did not need: one pair was taken out, and the other,
+a value emptied before it is read anew, was left. The last showed a
+situation with no check, which now has one.
+
+The first time it was used on a Mac against AWS, on 28 Nov 2026, it brought
+a machine up without the name of the site, because the choices had none and
+nothing asked: the fixed address stayed with no machine and the domain led
+to nothing. The second point above is what came of it. Not run: every path
+of it on macOS, whose bash is an older one (the menu uses nothing that needs
+a newer one, but that was read, not run); the new question and the taking
+down before bringing up, against AWS; and the installer of Amazon itself.
 
 ### With a name, over HTTPS
 
@@ -2346,13 +2386,15 @@ two entries have to be made again.
   servers instead: the certificate is one no browser trusts, it does not
   count, and everything else is the same. It is for trying the way there;
   `up.sh` and `status.sh` take such a site as answering, and say what it is.
-- **The certificate outlives the machine.** The machine ends itself within
-  72 hours at most, and the certificate is good for longer: nothing renews
-  it. A machine made to stay up would need that, and the server started
-  again to take the new one.
-- **A machine keeps the name it started with.** It asks for the certificate
-  and starts the server once. `up.sh` with another `DOMAIN`, or with none,
-  while the stack is up, says so and changes nothing: `down.sh` first.
+- **The certificate outlives a machine with an end,** which is 72 hours at
+  most. A machine that stays outlives its certificate: the one of 27
+  November 2026 was good until 25 February 2027, three months, and nothing
+  renews it. Before it ends, the site is taken down and brought up again,
+  which asks for a new one.
+- **A machine keeps the name it started with,** and its kind and its end.
+  It asks for the certificate, starts the server and sets its end once.
+  `up.sh` with another `DOMAIN`, or with none, while the stack is up, says
+  so and changes nothing: `down.sh` first.
 - **With a name the site is open to anyone.** `ALLOWED_CIDR` cannot narrow
   it: Let's Encrypt checks the names from addresses it does not publish.
 - **The address is found by a tag.** It is reserved outside the stack, with
@@ -2378,18 +2420,20 @@ took any path for a template; it refuses one that is no file now.
 
 Without AWS: the template passes `cfn-lint`, and the scripts `shellcheck`.
 The three scripts were run against stand-ins for `aws`, `curl`, `dig` and
-the clock that answer like the real ones in each situation they handle: 189
+the clock that answer like the real ones in each situation they handle: 251
 checks, among them no credentials, a private repository, a stack left by a
 failed attempt, a machine that ended itself, a site that never answers or
 that is still setting itself up, something left behind after deletion,
 every way the names can fail to lead to the address, the servers of the
 domain and the resolvers of the machine saying different things, a stack
-that is up under another name, an address that cannot be reserved or given
-back, and, without `DOMAIN`, the same questions to AWS and the same words as
-the scripts had before the site could have a name.
+that is up under another name, on another kind of machine or with another
+end, one that is up as asked, of which CloudFormation is not asked again,
+hours that are no hours, a machine asked to stay, an address that cannot be
+reserved or given back, and, without `DOMAIN`, the same questions to AWS
+and the same words as the scripts had before the site could have a name.
 
 The script the machine runs at its first start was taken out of the template
-and run as root with real Docker: 110 checks, in ten situations. The image
+and run as root with real Docker: 122 checks, in eleven situations. The image
 there is a stand-in made without the network, with the programs of this
 repository, the same user and the same command; Let's Encrypt is a stand-in
 that leaves the files as certbot does, links included, signed in three
@@ -2406,14 +2450,25 @@ nothing to build from, ever, it gave up after its 40 minutes; with a key
 that was not the certificate's, or a Docker that would not start the
 server, it gave up at once; and an address that never became the machine's,
 or a certificate refused, ended the script before anything was built. In
-all of these that fail, the end of the machine was moved to 30 minutes. Of
-44 deliberate mistakes put into the scripts and the template, 42 made a
-check fail at once, and the two that did not got a check that does.
+all of these that fail, the end of the machine was moved to 30 minutes.
+Asked to stay, the machine set no end for itself; its server, started again
+as Docker does when a machine restarts, served from what it had, fetching
+nothing; and failing, it still set its end at 30 minutes. Of 66 deliberate
+mistakes put into the scripts and the template, 64 made a check fail at
+once, and the two that did not got a check that does.
 
 Not run: the map cut out of the Protomaps basemap inside the stand-in image
-(on AWS it was), the server setting itself up on AWS, and the bash of
-macOS in every branch of the scripts, though the ones taken on 27 November
-ran on it.
+(on AWS it was), and the bash of macOS in every branch of the scripts,
+though the ones taken on 27 November ran on it. The server setting itself up
+on AWS was seen on 28 November 2026: at the name, over the certificate, the
+page of the setup showed the first of its four steps, the extract being
+fetched, less than a minute after the machine could answer.
+
+Not run either: a machine that stays, on AWS, and what weeks do to one. A
+restart of the machine was imitated here by starting its container again,
+no more. That CloudFormation would replace a machine for a newer system
+image was not tried: it is what its documentation says of a changed image,
+and `up.sh` does not ask.
 
 ## Where the questions have answers
 

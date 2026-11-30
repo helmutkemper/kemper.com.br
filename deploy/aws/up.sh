@@ -22,7 +22,13 @@
 # The machine costs money while it exists. down.sh deletes everything but
 # the fixed address, which costs a little while it is kept; and the machine
 # ends itself HOURS_TO_LIVE hours after it starts, whether or not anybody
-# remembers.
+# remembers. With HOURS_TO_LIVE=0 it does not: it stays until down.sh, for
+# a site that is to be found there day and night.
+#
+# A machine that is up is not changed. Asked for another name, another kind
+# of machine or another end, this says what is up and stops: delete it with
+# down.sh, then run this again. Asked for the same, it creates nothing and
+# only waits for the site again.
 #
 # Needs the AWS CLI, version 2, with credentials ("aws configure"), git and
 # curl, and with DOMAIN also dig. The code the machine builds is the one in
@@ -35,7 +41,8 @@
 #   REPO_REF        branch or tag to build       (default: the branch checked out here)
 #   INSTANCE_TYPE   the machine                  (default: t4g.large; on an account in the
 #                   Free plan, which launches only a few types, m7i-flex.large has the same 8 GB)
-#   HOURS_TO_LIVE   hours until it ends itself   (default: 6)
+#   HOURS_TO_LIVE   hours until it ends itself, up to 72; 0 for a machine that stays until it
+#                   is deleted                   (default: 6)
 #   ALLOWED_CIDR    who may open the site        (default: 0.0.0.0/0, anyone)
 #   MAP_BBOX        region of the map            (default: Porto Alegre)
 #   WAIT_MINUTES    how long to wait for the site (default: 30)
@@ -76,7 +83,21 @@ for tool in aws git curl; do
 	command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed"
 done
 
-# What is wrong with the name is said before anything is asked of AWS.
+# What is wrong with what was asked is said before anything is asked of AWS.
+case "$hours" in
+'' | *[!0-9]* | ????*) fail "HOURS_TO_LIVE is a number of hours up to 72, or 0 for a machine that stays, and \"$hours\" is neither" ;;
+esac
+hours=$((10#$hours))
+[ "$hours" -le 72 ] ||
+	fail "HOURS_TO_LIVE is a number of hours up to 72, or 0 for a machine that stays, and \"$hours\" is neither"
+# ends says when a machine with that many hours to live ends.
+ends() {
+	if [ "$1" = "0" ]; then
+		echo "stays until it is deleted"
+	else
+		echo "ends itself after $1 hours"
+	fi
+}
 case "$test_certificate" in
 0 | 1) ;;
 *) fail "TEST_CERTIFICATE is 1 or 0, and \"$test_certificate\" is neither" ;;
@@ -155,6 +176,7 @@ system_image="/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-$pr
 
 # --- is there a stack already -------------------------------------------------------
 
+already_up="no"
 stack_status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
 	--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
 case "$stack_status" in
@@ -197,7 +219,23 @@ ROLLBACK_COMPLETE | *_FAILED)
 		[ "$kind" = "$wanted" ] ||
 			fail "the stack $stack is up with another kind of certificate (test certificate: $kind). Delete it, then run this again:  $down"
 	fi
-	echo "the stack $stack is already up: nothing is created, unless something was changed"
+	# Nor can it be made another kind of machine, which AWS does by stopping
+	# it, or be given another end, which was set as it started.
+	up_on="$(parameter InstanceType)"
+	[ "$up_on" = "$instance_type" ] ||
+		fail "the stack $stack is up on a $up_on, and this asks for a $instance_type. Delete it, then run this again:  $down"
+	up_for="$(parameter HoursToLive)"
+	case "$up_for" in
+	'' | *[!0-9]*) fail "AWS did not say for how long the machine of the stack $stack is to live. Try again, or see:  $status" ;;
+	esac
+	[ "$up_for" = "$hours" ] ||
+		fail "the stack $stack is up with a machine that $(ends "$up_for"), and this asks for one that $(ends "$hours"). Delete it, then run this again:  $down"
+	# What is up is what was asked for, and is left as it is. To ask
+	# CloudFormation for it again would not be to ask for the same: the
+	# system image is looked up at each asking, and a newer one would
+	# replace the machine, and the site and its certificate with it.
+	already_up="yes"
+	echo "the stack $stack is already up, as asked: nothing is created or changed"
 	;;
 esac
 
@@ -286,12 +324,10 @@ fi
 
 # --- create ---------------------------------------------------------------------------
 
-echo "account:  $account, region $region"
-echo "code:     $repo_url at $ref (${remote_commit:0:12})"
-echo "machine:  $instance_type ($processor), ends itself after $hours hours; open to $cidr"
 certificate="false"
 insecure=""
 pin=""
+site=""
 if [ -n "$domain" ]; then
 	# What waits for the site below goes to the address itself, whatever
 	# the resolvers of this machine still answer for the name.
@@ -300,28 +336,35 @@ if [ -n "$domain" ]; then
 		certificate="true"
 		# What waits for the site below has to take a certificate nobody trusts.
 		insecure="--insecure"
-		echo "site:     https://$domain, at the address $address, with a TEST certificate: browsers will refuse it"
+		site="site:     https://$domain, at the address $address, with a TEST certificate: browsers will refuse it"
 	else
-		echo "site:     https://$domain, at the address $address, with a certificate of Let's Encrypt for it and for www.$domain"
+		site="site:     https://$domain, at the address $address, with a certificate of Let's Encrypt for it and for www.$domain"
 	fi
 fi
-echo "creating the stack $stack (a minute or two)..."
 
-if ! aws --region "$region" cloudformation deploy \
-	--stack-name "$stack" \
-	--template-file "$here/stack.yaml" \
-	--no-fail-on-empty-changeset \
-	--tags project=portfolio-geo \
-	--parameter-overrides \
-	"RepoUrl=$repo_url" "RepoRef=$ref" "InstanceType=$instance_type" \
-	"HoursToLive=$hours" "AllowedCidr=$cidr" "MapBox=$bbox" "SystemImage=$system_image" \
-	"SiteName=$domain" "SiteAddressAllocation=$allocation" "SiteAddress=$address" "TestCertificate=$certificate"; then
-	echo "what failed, by the account of CloudFormation:" >&2
-	aws --region "$region" cloudformation describe-stack-events --stack-name "$stack" \
-		--query "StackEvents[?contains(ResourceStatus, 'FAILED')].[LogicalResourceId, ResourceStatusReason]" \
-		--output text 2>/dev/null | head -n 5 >&2 || true
-	echo "(an account in the Free plan launches only a few instance types: INSTANCE_TYPE=m7i-flex.large is the one of them with 8 GB)" >&2
-	fail "the stack was not created. To remove what is left of it:  $down"
+if [ "$already_up" = "no" ]; then
+	echo "account:  $account, region $region"
+	echo "code:     $repo_url at $ref (${remote_commit:0:12})"
+	echo "machine:  $instance_type ($processor), $(ends "$hours"); open to $cidr"
+	[ -z "$site" ] || echo "$site"
+	echo "creating the stack $stack (a minute or two)..."
+
+	if ! aws --region "$region" cloudformation deploy \
+		--stack-name "$stack" \
+		--template-file "$here/stack.yaml" \
+		--no-fail-on-empty-changeset \
+		--tags project=portfolio-geo \
+		--parameter-overrides \
+		"RepoUrl=$repo_url" "RepoRef=$ref" "InstanceType=$instance_type" \
+		"HoursToLive=$hours" "AllowedCidr=$cidr" "MapBox=$bbox" "SystemImage=$system_image" \
+		"SiteName=$domain" "SiteAddressAllocation=$allocation" "SiteAddress=$address" "TestCertificate=$certificate"; then
+		echo "what failed, by the account of CloudFormation:" >&2
+		aws --region "$region" cloudformation describe-stack-events --stack-name "$stack" \
+			--query "StackEvents[?contains(ResourceStatus, 'FAILED')].[LogicalResourceId, ResourceStatusReason]" \
+			--output text 2>/dev/null | head -n 5 >&2 || true
+		echo "(an account in the Free plan launches only a few instance types: INSTANCE_TYPE=m7i-flex.large is the one of them with 8 GB)" >&2
+		fail "the stack was not created. To remove what is left of it:  $down"
+	fi
 fi
 
 url="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
@@ -374,3 +417,6 @@ ready after $((elapsed / 60)) min $((elapsed % 60)) s:  $url
 
 when the demonstration is over:  $down
 END
+if [ "$hours" = "0" ]; then
+	echo "this machine does not end itself: it costs until then"
+fi
