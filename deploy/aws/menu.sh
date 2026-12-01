@@ -2,7 +2,7 @@
 #
 # One screen for the site on AWS: what is up there, what is being paid for,
 # and the things to do about it, chosen by number. It does nothing to AWS
-# that the three scripts beside it do not do: it asks, calls them and shows
+# that the scripts beside it do not do: it asks, calls them and shows
 # what they say. Its fifth choice removes from AWS all that the site has
 # there, the fixed address included, and then looks for anything that is
 # left and could cost: the one to use when the site is not needed any more.
@@ -16,10 +16,20 @@
 # kept from one time to the next in ~/.portfolio-geo-aws, a file of
 # NAME=value lines that can be removed at any time. Nothing secret goes in it.
 #
+# The keys have a file of their own beside that one, ~/.portfolio-geo-keys,
+# which only its owner can read: the key the visits to the pages are told
+# to, the address of tiles on the internet for the rest of the map, which
+# may carry a key, and the e-mail address the weekly reminder that the site
+# is up is sent to. Both files are in the home folder, outside the
+# project: nothing of them can be committed by mistake, and an update of
+# the project leaves them alone. The scripts read the keys from that file;
+# the menu never passes them on a command line, nor shows them whole.
+#
 # Environment:
 #   AWS_REGION   where the site is          (default: sa-east-1)
 #   STACK        name of the stack          (default: portfolio-geo)
 #   PORTFOLIO_GEO_SETTINGS   another file for the choices (default: ~/.portfolio-geo-aws)
+#   PORTFOLIO_GEO_KEYS       another file for the keys    (default: ~/.portfolio-geo-keys)
 #
 # It runs with the bash of macOS, which is an old one: nothing here needs a
 # newer one.
@@ -30,6 +40,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 region="${AWS_REGION:-sa-east-1}"
 stack="${STACK:-portfolio-geo}"
 settings_file="${PORTFOLIO_GEO_SETTINGS:-$HOME/.portfolio-geo-aws}"
+keys_file="${PORTFOLIO_GEO_KEYS:-$HOME/.portfolio-geo-keys}"
 
 # The choices, as they are before any is made. The machine is the smallest
 # one the site was brought up on. The hours are those after which the
@@ -38,6 +49,11 @@ domain=""
 machine="t4g.small"
 hours="6"
 test_certificate="0"
+# The keys, none before any is given, and the address of the reminder,
+# which is kept with them.
+visits_key=""
+tiles_online=""
+reminder_email=""
 
 # --- small things ---------------------------------------------------------------------
 
@@ -106,6 +122,275 @@ save_settings() {
 	} >"$settings_file" 2>/dev/null || echo "aviso: as opções não puderam ser guardadas em $settings_file"
 }
 
+# --- the keys, kept in a file of their own ---------------------------------------------------
+
+# good_visits_key and good_tiles say whether a key is one the scripts take:
+# the same that up.sh and the template hold them to.
+good_visits_key() {
+	printf '%s' "$1" | LC_ALL=C grep -Eq '^[A-Za-z0-9._~-]+$' || return 1
+	[ "${#1}" -ge 16 ] && [ "${#1}" -le 200 ]
+}
+good_tiles() {
+	printf '%s' "$1" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9._~:/?&=%{}+,@-]+$' || return 1
+	[ "${#1}" -le 508 ] || return 1
+	local part without
+	for part in z x y; do
+		without="${1//\{$part\}/}"
+		[ $((${#1} - ${#without})) -eq 3 ] || return 1
+	done
+}
+
+# The file is read as the scripts read it: what follows the name and its
+# sign, whole, and the last line when a name is there twice.
+# good_email says whether an address is one reminder-on.sh takes.
+good_email() {
+	case "$1" in
+	*"
+"*) return 1 ;;
+	esac
+	printf '%s' "$1" | LC_ALL=C grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}$' || return 1
+	[ "${#1}" -le 250 ]
+}
+
+# shown_email says an address by its first letter and its domain: what the
+# menu writes may be copied to other places.
+shown_email() {
+	echo "${1:0:1}...@${1#*@}"
+}
+
+load_keys() {
+	visits_key="" tiles_online="" reminder_email=""
+	[ -f "$keys_file" ] || return 0
+	visits_key="$(sed -n 's/^VISITS_KEY=//p' "$keys_file" | tail -n 1)"
+	tiles_online="$(sed -n 's/^TILES_ONLINE=//p' "$keys_file" | tail -n 1)"
+	reminder_email="$(sed -n 's/^REMINDER_EMAIL=//p' "$keys_file" | tail -n 1)"
+	if [ -n "$reminder_email" ] && ! good_email "$reminder_email"; then
+		echo "aviso: o e-mail do lembrete em $keys_file não é um endereço de e-mail e foi deixado de lado"
+		reminder_email=""
+	fi
+	# A file written by hand may hold anything: a key the scripts would
+	# refuse is said, and is not one.
+	if [ -n "$visits_key" ] && ! good_visits_key "$visits_key"; then
+		echo "aviso: a chave das visitas em $keys_file não serve (de 16 a 200 letras, dígitos, . - _ ~) e foi deixada de lado"
+		visits_key=""
+	fi
+	if [ -n "$tiles_online" ] && ! good_tiles "$tiles_online"; then
+		echo "aviso: o endereço dos tiles em $keys_file não serve (https, com {z}, {x} e {y}, sem espaço nem aspas) e foi deixado de lado"
+		tiles_online=""
+	fi
+}
+
+# save_keys writes the file for its owner alone, whole, and removes it when
+# there is no key left to keep.
+save_keys() {
+	if [ -z "$visits_key$tiles_online$reminder_email" ]; then
+		rm -f "$keys_file"
+		return
+	fi
+	(
+		umask 077
+		{
+			echo "VISITS_KEY=$visits_key"
+			echo "TILES_ONLINE=$tiles_online"
+			[ -z "$reminder_email" ] || echo "REMINDER_EMAIL=$reminder_email"
+		} >"$keys_file"
+	) 2>/dev/null || echo "aviso: as chaves não puderam ser guardadas em $keys_file"
+	chmod 600 "$keys_file" 2>/dev/null || true
+}
+
+# mark_of_keys is the mark up.sh gives the stack for these keys: which there
+# are, and a number that changes when either does. Nothing for no keys.
+mark_of_keys() {
+	[ -n "$visits_key$tiles_online" ] || return 0
+	local which=""
+	[ -z "$visits_key" ] || which="v"
+	[ -z "$tiles_online" ] || which="${which}t"
+	echo "$which-$(printf '%s\n%s\n' "$visits_key" "$tiles_online" | cksum | cut -d ' ' -f 1)"
+}
+
+# keys_in_words says a mark as which keys it stands for.
+keys_in_words() {
+	case "$1" in
+	vt-*) echo "com a chave das visitas e os tiles on-line" ;;
+	v-*) echo "com a chave das visitas" ;;
+	t-*) echo "com os tiles on-line" ;;
+	*) echo "sem chaves" ;;
+	esac
+}
+
+# where_tiles_are says the address of the tiles by its host alone: the rest
+# may be a key.
+where_tiles_are() {
+	local host="${tiles_online#https://}"
+	host="${host%%[/?]*}"
+	echo "${host##*@}"
+}
+
+describe_keys() {
+	if [ -n "$visits_key" ]; then
+		echo "  chave das visitas:  definida (termina em ${visits_key:$((${#visits_key} - 4))})"
+	else
+		echo "  chave das visitas:  nenhuma (as visitas são contadas, mas não há como ler)"
+	fi
+	if [ -n "$tiles_online" ]; then
+		echo "  tiles on-line:      de $(where_tiles_are)"
+	else
+		echo "  tiles on-line:      nenhum (o mapa termina onde termina o recorte)"
+	fi
+}
+
+change_keys() {
+	echo
+	echo "As chaves ficam em $keys_file, só neste computador e fora do repositório."
+	echo "A máquina recebe as chaves quando sobe: mudar uma pede subir o site de novo."
+	echo
+	describe_keys
+	echo
+	echo "Chave das visitas: quem a tem lê as visitas contadas (opção 10)."
+	ask "  g = gerar uma nova   - = tirar   Enter = manter   ou cole uma: "
+	case "$answer" in
+	'') ;;
+	-) visits_key="" ;;
+	g | G)
+		# Sixteen bytes of the system, written as 32 letters and digits.
+		local drawn
+		drawn="$(od -An -N16 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
+		if good_visits_key "$drawn"; then
+			visits_key="$drawn"
+			echo "  gerada."
+		else
+			echo "  não foi possível gerar uma chave neste computador: fica como estava"
+		fi
+		;;
+	*)
+		if good_visits_key "$answer"; then
+			visits_key="$answer"
+		else
+			echo "  não serve: de 16 a 200 letras, dígitos, ponto, hífen, sublinhado ou til. Fica como estava."
+		fi
+		;;
+	esac
+	echo "Tiles on-line: desenham o mapa fora do recorte. Se o endereço tem chave, ela fica à vista de"
+	echo "quem abre o site, porque é o navegador que busca esses tiles."
+	ask "  - = tirar   Enter = manter   ou cole o endereço, com https, {z}, {x} e {y}: "
+	case "$answer" in
+	'') ;;
+	-) tiles_online="" ;;
+	*)
+		if good_tiles "$answer"; then
+			tiles_online="$answer"
+		else
+			echo "  não serve: começa com https://, tem {z}, {x} e {y} uma vez cada, sem espaço nem aspas. Fica como estava."
+		fi
+		;;
+	esac
+	save_keys
+	echo
+	echo "Ficou assim:"
+	describe_keys
+	if [ -n "$machine_state" ] && [ "$site_keys" != "$(mark_of_keys)" ]; then
+		echo
+		echo "A máquina no ar está $(keys_in_words "$site_keys"), ou com outras: a opção 2 troca a máquina."
+	fi
+}
+
+fetch_visits() {
+	needs_aws || return
+	echo
+	run_script visits
+}
+
+# reminder_choice turns the weekly reminder on or off, and keeps the address
+# it is sent to. The reminder goes with the site: bringing the site up turns
+# it on when there is an address, and taking the site down turns it off.
+reminder_choice() {
+	needs_aws || return
+	echo
+	echo "Lembrete semanal por e-mail: toda segunda-feira às 9h, pelo horário do Recife, a AWS escreve"
+	echo "dizendo que o site continua no ar e sendo cobrado, e como desligar. Ele acompanha o site: liga"
+	echo "quando o site sobe e desliga quando o site é derrubado. Não custa nada que se possa medir."
+	echo
+	if [ -n "$reminder_email" ]; then
+		echo "  e-mail:  $(shown_email "$reminder_email")"
+	else
+		echo "  e-mail:  nenhum"
+	fi
+	case "$reminder_state" in
+	on) echo "  estado:  ligado" ;;
+	broken) echo "  estado:  ficou pela metade numa tentativa anterior" ;;
+	*) echo "  estado:  desligado" ;;
+	esac
+	echo
+	if [ -n "$reminder_state" ]; then
+		ask "d = desligar   e = trocar o e-mail   Enter = voltar: "
+		case "$answer" in
+		d | D)
+			echo
+			run_script reminder-off
+			return
+			;;
+		e | E) ;;
+		*) return ;;
+		esac
+	fi
+	if [ -n "$reminder_email" ]; then
+		ask "E-mail do lembrete (Enter = manter $(shown_email "$reminder_email"); - = tirar): "
+	else
+		ask "E-mail do lembrete (Enter = voltar): "
+	fi
+	case "$answer" in
+	'') [ -n "$reminder_email" ] || return ;;
+	-)
+		reminder_email=""
+		save_keys
+		echo "  o e-mail foi tirado."
+		if [ -n "$reminder_state" ]; then
+			echo
+			run_script reminder-off
+		fi
+		return
+		;;
+	*)
+		if good_email "$answer"; then
+			reminder_email="$answer"
+			save_keys
+		else
+			echo "  \"$answer\" não é um endereço de e-mail: nada mudou."
+			return
+		fi
+		;;
+	esac
+	echo
+	if [ -z "$machine_state" ]; then
+		echo "O e-mail ficou guardado. O site não está no ar: o lembrete é ligado junto quando ele subir (opção 2)."
+		return
+	fi
+	if run_script reminder-on; then
+		echo
+		echo "A AWS só envia o lembrete depois que você abrir o link do e-mail de confirmação dela."
+	fi
+}
+
+# keep_visits fetches what the machine that is up has counted, before the
+# machine goes and its disk with it: when it was given the key of the
+# visits and this computer has one. It says whether to go on: yes when
+# there was nothing to fetch, or it was fetched, or whoever is at the
+# keyboard says to go on without.
+keep_visits() {
+	case "$site_keys" in
+	v*) ;;
+	*) return 0 ;;
+	esac
+	[ -n "$machine_state" ] && [ -n "$site_name" ] && [ -n "$visits_key" ] || return 0
+	echo "Antes, as visitas que esta máquina contou são guardadas: elas somem com o disco dela."
+	if run_script visits; then
+		echo
+		return 0
+	fi
+	echo
+	confirmed "As visitas não puderam ser guardadas. Seguir assim mesmo?"
+}
+
 # --- what AWS says ----------------------------------------------------------------------
 
 have_aws() { command -v aws >/dev/null 2>&1; }
@@ -145,10 +430,19 @@ machine_type=""
 site_url=""
 site_name=""
 site_hours=""
+site_keys=""
+reminder_state=""
 fixed_address=""
 fixed_allocation=""
 look_up() {
-	stack_status="" machine_state="" machine_type="" site_url="" site_name="" site_hours="" fixed_address="" fixed_allocation=""
+	stack_status="" machine_state="" machine_type="" site_url="" site_name="" site_hours="" site_keys="" reminder_state="" fixed_address="" fixed_allocation=""
+	# The weekly reminder is a stack of its own: on, or left half made.
+	case "$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack-reminder" \
+		--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)" in
+	'') ;;
+	CREATE_COMPLETE | UPDATE_COMPLETE) reminder_state="on" ;;
+	*) reminder_state="broken" ;;
+	esac
 	stack_status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
 		--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
 	[ "$stack_status" != "None" ] || stack_status=""
@@ -180,6 +474,14 @@ look_up() {
 				--query "Stacks[0].Parameters[?ParameterKey=='HoursToLive'].ParameterValue" --output text 2>/dev/null || true)"
 			case "$site_hours" in
 			'' | *[!0-9]*) site_hours="" ;;
+			esac
+			# The keys it was given, by their mark; a stack of before the
+			# keys has no such thing, and was given none.
+			site_keys="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
+				--query "Stacks[0].Parameters[?ParameterKey=='KeysMark'].ParameterValue" --output text 2>/dev/null || true)"
+			case "$site_keys" in
+			v-* | t-* | vt-*) ;;
+			*) site_keys="" ;;
 			esac
 		fi
 	fi
@@ -218,10 +520,25 @@ head_of_menu() {
 		0) echo " Prazo:    nenhum: fica ligada, e custando, até ser derrubada" ;;
 		*) echo " Prazo:    desliga-se sozinha $site_hours horas depois de ligada" ;;
 		esac
+		case "$site_keys" in
+		v*) echo " Visitas:  contadas, e lidas com a chave (opção 10)" ;;
+		*) echo " Visitas:  contadas, mas a máquina subiu sem a chave: não há como ler (opção 9, depois a 2)" ;;
+		esac
 		paying="a máquina"
 	else
 		echo " Site:     fora do ar; a máquina já se desligou e ficou só a pilha vazia, que não custa (a opção 3 limpa)"
 	fi
+	case "$reminder_state" in
+	on)
+		if [ -n "$machine_state" ]; then
+			echo " Lembrete: por e-mail, toda segunda-feira às 9h (opção 11)"
+		else
+			echo " Lembrete: ligado, mas o site não está no ar: a opção 11 desliga"
+		fi
+		;;
+	broken) echo " Lembrete: ficou pela metade numa tentativa anterior: a opção 11 limpa" ;;
+	*) [ -z "$machine_state" ] || echo " Lembrete: desligado (opção 11)" ;;
+	esac
 	if [ -n "$fixed_address" ]; then
 		echo " IP fixo:  $fixed_address, reservado: US\$ 0,005 por hora, uns US\$ 3,60 por mês, com ou sem máquina"
 		if [ -n "$paying" ]; then paying="$paying e o IP fixo"; else paying="só o IP fixo"; fi
@@ -246,7 +563,9 @@ run_script() {
 	local script="$1"
 	shift
 	busy=1
-	env "$@" bash "$here/$script.sh"
+	# The scripts take the keys from the file of keys, which they find as
+	# this does, and not from what the environment of the menu may have.
+	env -u VISITS_KEY -u TILES_ONLINE -u REMINDER_EMAIL "$@" bash "$here/$script.sh"
 	local status=$?
 	busy=0
 	return $status
@@ -272,6 +591,9 @@ describe_choices() {
 	if [ -n "$domain" ] && [ "$test_certificate" = "1" ]; then
 		echo "  certificado:    de TESTE (os navegadores recusam)"
 	fi
+	local keys
+	keys="$(keys_in_words "$(mark_of_keys)")"
+	echo "  chaves:         ${keys#com } (opção 9)"
 }
 
 change_choices() {
@@ -321,7 +643,7 @@ change_choices() {
 	describe_choices
 }
 
-# in_short says a site in one line: its name, its machine and its end.
+# in_short says a site in one line: its name, its machine, its end and its keys.
 in_short() {
 	local name="$1" end="sem prazo"
 	[ -n "$name" ] || name="sem nome"
@@ -330,7 +652,7 @@ in_short() {
 	'') end="prazo não lido" ;;
 	*) end="desliga-se em $3 horas" ;;
 	esac
-	echo "$name, $2, $end"
+	echo "$name, $2, $end, $(keys_in_words "$4")"
 }
 
 # bring_up goes by what the head of the menu has just read from AWS.
@@ -377,26 +699,46 @@ bring_up() {
 	# another size or another end. It is taken down first, and the fixed
 	# address stays. Hours that could not be read are not held against it:
 	# up.sh looks again, and says.
+	local asked_keys
+	asked_keys="$(mark_of_keys)"
 	if [ -n "$machine_state" ] && { [ "$site_name" != "$domain" ] || [ "$machine_type" != "$machine" ] ||
-		{ [ -n "$site_hours" ] && [ "$site_hours" != "$hours" ]; }; }; then
+		{ [ -n "$site_hours" ] && [ "$site_hours" != "$hours" ]; } || [ "$site_keys" != "$asked_keys" ]; }; then
+		# The same keys in kind and not in value read the same in words.
+		local other=""
+		if [ "$site_keys" != "$asked_keys" ] && [ "${site_keys%%-*}" = "${asked_keys%%-*}" ]; then other=" (outras)"; fi
 		echo "Já há uma máquina no ar, e ela não é a que as opções pedem:"
-		echo "  no ar:   $(in_short "$site_name" "$machine_type" "$site_hours")"
-		echo "  pedida:  $(in_short "$domain" "$machine" "$hours")"
-		echo "Uma máquina no ar não muda de nome, de tamanho nem de prazo: é preciso derrubá-la e subir"
-		echo "outra. O IP fixo, se houver, continua reservado."
+		echo "  no ar:   $(in_short "$site_name" "$machine_type" "$site_hours" "$site_keys")"
+		echo "  pedida:  $(in_short "$domain" "$machine" "$hours" "$asked_keys")$other"
+		echo "Uma máquina no ar não muda de nome, de tamanho, de prazo nem de chaves: é preciso derrubá-la"
+		echo "e subir outra. O IP fixo, se houver, continua reservado."
 		if [ -n "$domain" ] && [ "$kind" = "0" ]; then
 			echo "A máquina nova pede outro certificado, e o Let's Encrypt dá 5 por semana para o mesmo nome."
 		fi
 		confirmed "Derrubar essa máquina e subir a nova?" || return
 		echo
-		if ! run_script down; then
+		keep_visits || return
+		# The reminder stays through this: the site is coming back.
+		if ! run_script down KEEP_REMINDER=1; then
 			echo
 			echo "A máquina não foi derrubada: nada foi subido. O que houve está dito acima."
 			return
 		fi
 		echo
 	fi
-	run_script up DOMAIN="$domain" INSTANCE_TYPE="$machine" HOURS_TO_LIVE="$hours" TEST_CERTIFICATE="$kind"
+	if ! run_script up DOMAIN="$domain" INSTANCE_TYPE="$machine" HOURS_TO_LIVE="$hours" TEST_CERTIFICATE="$kind"; then
+		if [ "$reminder_state" = "on" ]; then
+			echo
+			echo "O site não subiu, e o lembrete semanal continua ligado: a opção 11 desliga."
+		fi
+		return
+	fi
+	# The reminder goes with the site: turned on with it when there is an
+	# address, and told of what the site is now when it was on already.
+	if [ -n "$reminder_email" ]; then
+		echo
+		echo "O lembrete semanal por e-mail acompanha o site:"
+		run_script reminder-on || true
+	fi
 }
 
 take_down() {
@@ -406,6 +748,7 @@ take_down() {
 	echo "O IP fixo, se houver, fica reservado, para as entradas do domínio continuarem valendo."
 	confirmed "Derrubar?" || return
 	echo
+	keep_visits || return
 	run_script down
 }
 
@@ -492,6 +835,10 @@ remove_everything() {
 		return
 	}
 	echo
+	keep_visits || {
+		echo "Nada foi feito."
+		return
+	}
 	if ! run_script down RELEASE_ADDRESS=1; then
 		echo
 		echo "ATENÇÃO: nem tudo foi apagado; o que ficou está dito acima. Corrija e escolha esta opção de novo."
@@ -564,6 +911,7 @@ install_cli() {
 		}
 	done
 	echo "Vou baixar o instalador oficial, de awscli.amazonaws.com, e instalar a versão mais nova."
+	echo "É só o AWS CLI: nada mais é instalado nem mudado neste computador."
 	echo "O sistema vai pedir a senha deste computador."
 	confirmed "Continuar?" || return
 	local work
@@ -624,6 +972,7 @@ install_cli() {
 # --- the menu ----------------------------------------------------------------------------
 
 load_settings
+load_keys
 while true; do
 	echo
 	head_of_menu
@@ -637,6 +986,9 @@ while true; do
   6) Entrar na conta da AWS (login)
   7) Instalar ou atualizar o AWS CLI
   8) Opções: nome do site, máquina, prazo
+  9) Chaves: das visitas e dos tiles on-line
+ 10) Baixar as visitas contadas pelo site
+ 11) Lembrete semanal por e-mail: ligar ou desligar
   0) Sair
 END
 	ask "Escolha: "
@@ -654,6 +1006,9 @@ END
 		describe_choices
 		change_choices
 		;;
+	9) change_keys ;;
+	10) fetch_visits ;;
+	11) reminder_choice ;;
 	0 | q | Q | sair) exit 0 ;;
 	'') continue ;;
 	*) echo "Não há a opção \"$answer\"." ;;

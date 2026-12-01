@@ -6,7 +6,8 @@
 # answers, and the last lines the machine wrote while preparing itself. That
 # is where to look when the site takes long to answer. And, stack or no
 # stack, whether a fixed address is reserved for the site, since that one
-# costs a little for as long as it is kept.
+# costs a little for as long as it is kept. And whether the weekly reminder
+# by e-mail is on, and has been confirmed by who it is sent to.
 #
 # Environment, as for up.sh:
 #   AWS_REGION   where the stack is     (default: sa-east-1)
@@ -44,15 +45,52 @@ reserved() {
 	esac
 }
 
+# reminded says whether the weekly reminder is on, which is a stack of its
+# own, and whether its address has confirmed it: until then its subscription
+# has no name of its own, and nothing is sent. The site not being up is
+# told to it, since then the reminder says what is not so.
+reminded() {
+	local status topic confirmed
+	status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack-reminder" \
+		--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
+	[ -n "$status" ] || return 0
+	case "$status" in
+	CREATE_COMPLETE | UPDATE_COMPLETE) ;;
+	*)
+		echo "reminder: its stack, $stack-reminder, is $status: reminder-off.sh removes it"
+		return 0
+		;;
+	esac
+	if [ "$1" = "no site" ]; then
+		echo "reminder: on, every Monday at 9:00 in Recife, though the site is not up: reminder-off.sh turns it off"
+		return 0
+	fi
+	topic="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack-reminder" \
+		--query "Stacks[0].Outputs[?OutputKey=='TopicArn'].OutputValue" --output text 2>/dev/null || true)"
+	confirmed=""
+	case "$topic" in
+	arn:*)
+		confirmed="$(aws --region "$region" sns list-subscriptions-by-topic --topic-arn "$topic" \
+			--query 'Subscriptions[0].SubscriptionArn' --output text 2>/dev/null || true)"
+		;;
+	esac
+	case "$confirmed" in
+	arn:*) echo "reminder: on, by e-mail, every Monday at 9:00 in Recife" ;;
+	*) echo "reminder: on, but its address has still to confirm it, by the link in the message AWS sent: nothing is sent before that" ;;
+	esac
+}
+
 stack_status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
 	--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
 if [ -z "$stack_status" ]; then
 	echo "there is no stack called $stack in $region: this demo is not up there"
 	reserved
+	reminded "no site"
 	exit 0
 fi
 echo "stack:    $stack in $region: $stack_status"
 reserved
+reminded "site"
 
 output() {
 	aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
@@ -80,6 +118,15 @@ case "$hours" in
 '' | *[!0-9]*) ends="" ;;
 *) ends="; it ends itself $hours hours after that" ;;
 esac
+# The keys the server was given as it started, by their mark.
+mark="$(aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
+	--query "Stacks[0].Parameters[?ParameterKey=='KeysMark'].ParameterValue" --output text 2>/dev/null || true)"
+case "$mark" in
+vt-*) keys="the key the visits are told to (visits.sh fetches them), and tiles on the internet for the rest of the map" ;;
+v-*) keys="the key the visits are told to (visits.sh fetches them)" ;;
+t-*) keys="tiles on the internet for the rest of the map" ;;
+*) keys="" ;;
+esac
 case "$launched" in
 '' | None | -) echo "machine:  $instance: $state" ;;
 *)
@@ -89,6 +136,7 @@ case "$launched" in
 	esac
 	;;
 esac
+[ -z "$keys" ] || echo "keys:     the server was given $keys"
 # A site with a name is asked at its fixed address, whatever the resolvers
 # of this machine answer for the name: they can be an hour or two behind.
 pin=""

@@ -10,17 +10,25 @@
 # the next time it is up. It costs US$0.005 an hour while it is kept, and
 # RELEASE_ADDRESS=1 gives it back.
 #
+# The weekly reminder that the site is up (reminder-on.sh) is turned off
+# with it: a reminder of a site that was taken down would say what is not
+# so. KEEP_REMINDER=1 leaves it, for when another machine is about to take
+# the place of this one.
+#
 # Environment, as for up.sh:
 #   AWS_REGION        where the stack is   (default: sa-east-1)
 #   STACK             name of the stack    (default: portfolio-geo)
 #   RELEASE_ADDRESS   1 to give the fixed address back too: the next one will be
 #                     another, and the entries of the domain have to be made again (default: 0)
+#   KEEP_REMINDER     1 to leave the weekly reminder on                            (default: 0)
 
 set -euo pipefail
 
 region="${AWS_REGION:-sa-east-1}"
 stack="${STACK:-portfolio-geo}"
 release="${RELEASE_ADDRESS:-0}"
+keep_reminder="${KEEP_REMINDER:-0}"
+reminder="$stack-reminder"
 
 fail() {
 	echo "error: $*" >&2
@@ -52,6 +60,24 @@ else
 	echo "stack deleted"
 fi
 
+# The reminder that the site is up goes with the site, unless it is to stay
+# for the machine that comes next.
+reminder_left=0
+if [ "$keep_reminder" != "1" ]; then
+	reminder_status="$(aws --region "$region" cloudformation describe-stacks --stack-name "$reminder" \
+		--query 'Stacks[0].StackStatus' --output text 2>/dev/null || true)"
+	if [ -n "$reminder_status" ]; then
+		echo "turning the weekly reminder off with the site..."
+		aws --region "$region" cloudformation delete-stack --stack-name "$reminder" || true
+		if aws --region "$region" cloudformation wait stack-delete-complete --stack-name "$reminder"; then
+			echo "the reminder is off"
+		else
+			reminder_left=1
+			echo "the weekly reminder was not turned off: see the stack $reminder in the CloudFormation console, region $region" >&2
+		fi
+	fi
+fi
+
 # Whatever the stack created carries its name in a tag. Nothing should be
 # left; if something is, it is named here instead of found on the bill.
 tagged="Name=tag:aws:cloudformation:stack-name,Values=$stack"
@@ -63,7 +89,7 @@ disks="$(aws --region "$region" ec2 describe-volumes --filters "$tagged" \
 rules="$(aws --region "$region" ec2 describe-security-groups --filters "$tagged" \
 	--query 'SecurityGroups[].GroupId' --output text)"
 
-left=0
+left="$reminder_left"
 if [ -z "$machines$disks$rules" ]; then
 	echo "nothing of $stack is left in $region: no machine, no disk, no firewall rule"
 else

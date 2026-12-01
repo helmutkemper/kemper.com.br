@@ -26,9 +26,17 @@
 # a site that is to be found there day and night.
 #
 # A machine that is up is not changed. Asked for another name, another kind
-# of machine or another end, this says what is up and stops: delete it with
-# down.sh, then run this again. Asked for the same, it creates nothing and
-# only waits for the site again.
+# of machine, another end or other keys, this says what is up and stops:
+# delete it with down.sh, then run this again. Asked for the same, it
+# creates nothing and only waits for the site again.
+#
+# The keys are two things that are not for the repository, and the server is
+# given them as it starts: the key the visits to the pages are told to
+# (visits.sh then fetches them), and the address of tiles on the internet
+# for the parts of the map its file does not cover, which may carry a key of
+# its own. They come from the environment or, when it has none, from the
+# file of keys, which the menu writes: lines of NAME=value, in the home
+# folder, outside the project. This never writes either of them.
 #
 # Needs the AWS CLI, version 2, with credentials ("aws configure"), git and
 # curl, and with DOMAIN also dig. The code the machine builds is the one in
@@ -51,6 +59,11 @@
 #   TEST_CERTIFICATE  1 for a test certificate, which no browser trusts and which does not count
 #                   towards the five real ones a name may have in a week: for trying the way
 #                   there                                  (default: 0)
+#   VISITS_KEY      the key the visits are told to: 16 or more letters, digits, dots, hyphens,
+#                   underscores or tildes       (default: the one in the file of keys, or none)
+#   TILES_ONLINE    address of tiles on the internet for the rest of the map, over https, with
+#                   {z}, {x} and {y}            (default: the one in the file of keys, or none)
+#   PORTFOLIO_GEO_KEYS  the file of keys        (default: ~/.portfolio-geo-keys)
 
 set -euo pipefail
 
@@ -64,11 +77,21 @@ bbox="${MAP_BBOX:--51.35,-30.27,-50.95,-29.85}"
 wait_minutes="${WAIT_MINUTES:-30}"
 domain="$(printf '%s' "${DOMAIN:-}" | tr '[:upper:]' '[:lower:]')"
 test_certificate="${TEST_CERTIFICATE:-0}"
+keys_file="${PORTFOLIO_GEO_KEYS:-${HOME:-}/.portfolio-geo-keys}"
 
 fail() {
 	echo "error: $*" >&2
 	exit 1
 }
+
+# key_of tells the value a name has in the file of keys, or nothing.
+key_of() {
+	[ -f "$keys_file" ] || return 0
+	sed -n "s/^$1=//p" "$keys_file" | tail -n 1
+}
+# What the environment says, even when it says none, comes before the file.
+visits_key="${VISITS_KEY-$(key_of VISITS_KEY)}"
+tiles_online="${TILES_ONLINE-$(key_of TILES_ONLINE)}"
 
 # How to call the other scripts for this very stack: with the region and the
 # name, when they are not the usual ones. A hint that deleted another stack,
@@ -84,6 +107,45 @@ for tool in aws git curl; do
 done
 
 # What is wrong with what was asked is said before anything is asked of AWS.
+# The keys go into the script of the machine between quotes, and are held to
+# the signs that are safe there: the template holds them to the same.
+case "$visits_key$tiles_online" in
+*"
+"*) fail "a key cannot have more than one line" ;;
+esac
+if [ -n "$visits_key" ]; then
+	printf '%s' "$visits_key" | LC_ALL=C grep -Eq '^[A-Za-z0-9._~-]+$' ||
+		fail "the key of the visits may have letters, digits, dots, hyphens, underscores and tildes, and the one given has something else"
+	[ "${#visits_key}" -ge 16 ] && [ "${#visits_key}" -le 200 ] ||
+		fail "the key of the visits has ${#visits_key} characters: from 16 to 200, or none at all"
+fi
+if [ -n "$tiles_online" ]; then
+	printf '%s' "$tiles_online" | LC_ALL=C grep -Eq '^https://[A-Za-z0-9._~:/?&=%{}+,@-]+$' ||
+		fail "the address of the tiles on the internet starts with https:// and has no space, quote or other sign the shell reads; the one given is not such"
+	[ "${#tiles_online}" -le 508 ] || fail "the address of the tiles on the internet has ${#tiles_online} characters: 508 at most"
+	for part in z x y; do
+		without="${tiles_online//\{$part\}/}"
+		[ $((${#tiles_online} - ${#without})) -eq 3 ] ||
+			fail "the address of the tiles on the internet has to have {$part} in it, once"
+	done
+fi
+# The mark of the keys says which there are, v for the one of the visits and
+# t for the tiles, and has a number that changes when either does. The stack
+# keeps it, where the keys themselves are not told back: by it a machine
+# that was given other keys is known.
+keys_mark=""
+if [ -n "$visits_key$tiles_online" ]; then
+	[ -z "$visits_key" ] || keys_mark="v"
+	[ -z "$tiles_online" ] || keys_mark="${keys_mark}t"
+	keys_mark="$keys_mark-$(printf '%s\n%s\n' "$visits_key" "$tiles_online" | cksum | cut -d ' ' -f 1)"
+fi
+# with_keys says a mark in words.
+with_keys() {
+	case "$1" in
+	'') echo "with no keys" ;;
+	*) echo "with the keys of mark $1" ;;
+	esac
+}
 case "$hours" in
 '' | *[!0-9]* | ????*) fail "HOURS_TO_LIVE is a number of hours up to 72, or 0 for a machine that stays, and \"$hours\" is neither" ;;
 esac
@@ -230,6 +292,11 @@ ROLLBACK_COMPLETE | *_FAILED)
 	esac
 	[ "$up_for" = "$hours" ] ||
 		fail "the stack $stack is up with a machine that $(ends "$up_for"), and this asks for one that $(ends "$hours"). Delete it, then run this again:  $down"
+	# Nor can it be given keys, or other keys: the server has them from its start.
+	up_with="$(parameter KeysMark)"
+	[ "$up_with" != "None" ] || up_with=""
+	[ "$up_with" = "$keys_mark" ] ||
+		fail "the stack $stack is up $(with_keys "$up_with"), and this asks for it $(with_keys "$keys_mark"). Delete it, then run this again:  $down"
 	# What is up is what was asked for, and is left as it is. To ask
 	# CloudFormation for it again would not be to ask for the same: the
 	# system image is looked up at each asking, and a newer one would
@@ -347,6 +414,17 @@ if [ "$already_up" = "no" ]; then
 	echo "code:     $repo_url at $ref (${remote_commit:0:12})"
 	echo "machine:  $instance_type ($processor), $(ends "$hours"); open to $cidr"
 	[ -z "$site" ] || echo "$site"
+	if [ -n "$keys_mark" ]; then
+		given=""
+		[ -z "$visits_key" ] || given="the visits are told to who has their key"
+		if [ -n "$tiles_online" ]; then
+			# Only where the tiles are is said: the address may carry a key.
+			tiles_host="${tiles_online#https://}"
+			tiles_host="${tiles_host%%[/?]*}"
+			given="${given:+$given; }the rest of the map is drawn from ${tiles_host##*@}"
+		fi
+		echo "keys:     $given (mark $keys_mark)"
+	fi
 	echo "creating the stack $stack (a minute or two)..."
 
 	if ! aws --region "$region" cloudformation deploy \
@@ -357,7 +435,8 @@ if [ "$already_up" = "no" ]; then
 		--parameter-overrides \
 		"RepoUrl=$repo_url" "RepoRef=$ref" "InstanceType=$instance_type" \
 		"HoursToLive=$hours" "AllowedCidr=$cidr" "MapBox=$bbox" "SystemImage=$system_image" \
-		"SiteName=$domain" "SiteAddressAllocation=$allocation" "SiteAddress=$address" "TestCertificate=$certificate"; then
+		"SiteName=$domain" "SiteAddressAllocation=$allocation" "SiteAddress=$address" "TestCertificate=$certificate" \
+		"VisitsKey=$visits_key" "TilesOnline=$tiles_online" "KeysMark=$keys_mark"; then
 		echo "what failed, by the account of CloudFormation:" >&2
 		aws --region "$region" cloudformation describe-stack-events --stack-name "$stack" \
 			--query "StackEvents[?contains(ResourceStatus, 'FAILED')].[LogicalResourceId, ResourceStatusReason]" \

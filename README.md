@@ -2260,10 +2260,98 @@ credits of that plan pay for it; the plan itself closes the account after
 six months.
 
 Limits: without `DOMAIN`, plain HTTP, on the address of the machine; open
-to anyone unless `ALLOWED_CIDR` says otherwise. The count of the visits is
-not read from here yet: the machine is not given the key for it. A machine
-that stays is not kept up to date: its system is the one of the day it
-started, and so is its certificate.
+to anyone unless `ALLOWED_CIDR` says otherwise. A machine that stays is not
+kept up to date: its system is the one of the day it started, and so is its
+certificate.
+
+### The keys: the visits, and the rest of the map
+
+Two things the server can be given are not for a public repository: the key
+the visits to the pages are told to, and the address of tiles on the
+internet for the parts of the map its file does not cover, which usually
+carries a key of its own. They are kept in one file in the home folder,
+outside the project, that only its owner can read:
+
+```
+~/.portfolio-geo-keys
+
+VISITS_KEY=sixteen-or-more-letters-and-digits
+TILES_ONLINE=https://tiles.example.com/v4/{z}/{x}/{y}.mvt?key=...
+```
+
+The menu writes it, at its ninth choice: it draws the key of the visits
+from the system, 32 letters and digits, or takes one that is pasted, and
+never shows a key whole. `up.sh` reads the file, or `VISITS_KEY` and
+`TILES_ONLINE` from the environment when they are there, and gives both to
+the stack, which hands them to the server as it starts. An update of the
+project does not touch the file, and nothing of it can be committed by
+mistake: it is not in the folder.
+
+- **How they travel.** As two parameters of the stack that AWS does not
+  tell back, and from there into the script of the machine, which whoever
+  has the account can read, and nobody else. The scripts do not write
+  them, the machine does not write them on its console, and the server
+  names in its log only the host the tiles come from.
+- **The key of the tiles is no secret from visitors.** The browser fetches
+  those tiles itself, so their address, key and all, is in the page for
+  anyone who looks. Out of the repository, it is not found there by the
+  programs that look for keys; which sites may use it is for its provider
+  to hold it to.
+- **A machine has the keys it started with.** The stack keeps a mark of
+  them, which keys there are and a number that changes when either does,
+  since the keys themselves are not told back. Asked for other keys than a
+  machine that is up has, or for keys when it has none, `up.sh` says so and
+  stops, and the menu offers to replace the machine.
+- **Reading the visits.** `bash deploy/aws/visits.sh`, the tenth choice of
+  the menu, sends the key to the site and writes what comes to
+  `visits-<site>-<date>-<time>.csv` in the Downloads folder: four things a
+  line, `day,from,pages,visitors`, for a text editor or a spreadsheet. Only
+  over HTTPS: to a site without a name the key would travel in the clear,
+  and it is not sent. The key goes to `curl` by its input, not among its
+  arguments, which any program of the same computer can list.
+- **The visits go with the machine.** The file is on its disk. So the menu
+  fetches them before it takes a machine down, replaces it or removes
+  everything, and asks whether to go on when it cannot. A machine that was
+  started without the key counts its visits and can tell them to nobody:
+  what it counted is lost with it.
+
+### The weekly reminder
+
+A machine that stays is a machine that can be forgotten. So, for as long as
+the site is not taken down, AWS can write once a week to say that it is
+still there and still being paid for, and how to turn it off:
+
+```sh
+REMINDER_EMAIL=somebody@example.com bash deploy/aws/reminder-on.sh
+bash deploy/aws/reminder-off.sh
+```
+
+Every Monday at nine in the morning, by the clock of Recife. The address is
+of the same kind as the keys, not for the repository: the menu, at its
+eleventh choice, asks for it and keeps it in the file of keys, as a line
+`REMINDER_EMAIL=...`, and the scripts write it only by its first letter and
+its domain.
+
+- **A stack of its own.** `deploy/aws/reminder.yaml`, as
+  `portfolio-geo-reminder`: a topic the address subscribes to, a schedule,
+  and the role the schedule publishes as, which can publish to that topic
+  and nothing else. It comes and goes without the machine of the site
+  being touched, and costs nothing that can be measured: a message a week.
+- **The address has to confirm.** AWS writes to it once, a message called
+  "AWS Notification - Subscription Confirmation", and sends no reminder
+  until the link in it is opened. `status.sh` and `reminder-on.sh` say
+  whether it has been. Run again, `reminder-on.sh` tells the reminder what
+  the site is now, and asks for a new confirmation only when the address
+  is another.
+- **It goes with the site.** `down.sh` turns it off, since a reminder of a
+  site that was taken down would say what is not so; `KEEP_REMINDER=1`
+  leaves it, which is what the menu does while it replaces one machine by
+  another. The menu turns it on after bringing the site up, when it has an
+  address, and says so at its top.
+- **What it knows.** That the site was brought up and was not taken down
+  by these scripts. Not that the site answers: nothing looks at the site
+  from outside, and the message says so. A machine with an end, which ends
+  itself, leaves its stack and its reminder behind until `down.sh`.
 
 ### From a menu
 
@@ -2276,9 +2364,10 @@ remember. It speaks Portuguese, the language of who it was made for. At the
 top it says what there is on AWS at that moment and what of it is being paid
 for: the machine, the fixed address, both, or nothing. Below, by number: see
 what the machine is doing, bring the site up, take it down, give the fixed
-address back, remove everything, log in, install or update the AWS CLI, and
-the choices. It does nothing to AWS that the three scripts do not do: it
-asks, calls them and shows what they say.
+address back, remove everything, log in, install or update the AWS CLI, the
+choices, the keys, fetching the visits, and the weekly reminder. It does
+nothing to AWS that the scripts beside it do not do: it asks, calls them
+and shows what they say.
 
 - **The choices are kept.** The name of the site, the machine and the hours
   are asked once and kept in `~/.portfolio-geo-aws`, a file of `NAME=value`
@@ -2294,9 +2383,9 @@ asks, calls them and shows what they say.
   top says so whenever a machine is up without a name while a fixed address
   is reserved.
 - **A machine that is up and is not the one the choices ask for is
-  replaced, asked.** Another name, another machine or another end: the menu
-  shows the two side by side and, on a yes, takes the one down and brings
-  the other up, keeping the fixed address. It says that the new one asks
+  replaced, asked.** Another name, another machine, another end or other
+  keys: the menu shows the two side by side and, on a yes, takes the one
+  down and brings the other up, keeping the fixed address. It says that the new one asks
   for another certificate, of the five a week. A machine that is up as the
   choices ask is left alone.
 - **Removing everything is one choice,** the fifth, for when the site is
@@ -2319,10 +2408,11 @@ asks, calls them and shows what they say.
 
 How it was checked: by typing into it, with the same stand-ins as the
 scripts and a few more, for the system it runs on and for what installs a
-program: 228 checks. Of 58 deliberate mistakes, 55 made a check fail. Two
-showed words the code did not need: one pair was taken out, and the other,
-a value emptied before it is read anew, was left. The last showed a
-situation with no check, which now has one.
+program: 358 checks. Of 103 deliberate mistakes, 94 made a check fail at
+once. Five showed a situation with no check, which now has one. Four showed
+words the checks cannot tell from none: two were taken out, and two were
+left, a value emptied before it is read anew and a file made private as it
+is written, a moment before it is made private again.
 
 The first time it was used on a Mac against AWS, on 28 Nov 2026, it brought
 a machine up without the name of the site, because the choices had none and
@@ -2420,7 +2510,7 @@ took any path for a template; it refuses one that is no file now.
 
 Without AWS: the template passes `cfn-lint`, and the scripts `shellcheck`.
 The three scripts were run against stand-ins for `aws`, `curl`, `dig` and
-the clock that answer like the real ones in each situation they handle: 251
+the clock that answer like the real ones in each situation they handle: 443
 checks, among them no credentials, a private repository, a stack left by a
 failed attempt, a machine that ended itself, a site that never answers or
 that is still setting itself up, something left behind after deletion,
@@ -2428,12 +2518,20 @@ every way the names can fail to lead to the address, the servers of the
 domain and the resolvers of the machine saying different things, a stack
 that is up under another name, on another kind of machine or with another
 end, one that is up as asked, of which CloudFormation is not asked again,
-hours that are no hours, a machine asked to stay, an address that cannot be
-reserved or given back, and, without `DOMAIN`, the same questions to AWS
-and the same words as the scripts had before the site could have a name.
+hours that are no hours, a machine asked to stay, keys from the file and
+from the environment, keys that will not do, a stack that is up with other
+keys or with none, the visits fetched with the key, refused with another,
+and not asked of a site without a name, the weekly reminder turned on,
+changed, turned off, left half made by a failed attempt, kept through a
+change of machine and taken away with the site, an address that cannot be
+reserved or given back, and, without `DOMAIN` and without keys, the same
+questions to AWS and the same words as the scripts had before the site
+could have a name. What the reminder sends is put together here as
+CloudFormation would and read as the request it is: a topic, a subject of
+plain letters, a message.
 
 The script the machine runs at its first start was taken out of the template
-and run as root with real Docker: 122 checks, in eleven situations. The image
+and run as root with real Docker: 147 checks, in twelve situations. The image
 there is a stand-in made without the network, with the programs of this
 repository, the same user and the same command; Let's Encrypt is a stand-in
 that leaves the files as certbot does, links included, signed in three
@@ -2453,9 +2551,12 @@ or a certificate refused, ended the script before anything was built. In
 all of these that fail, the end of the machine was moved to 30 minutes.
 Asked to stay, the machine set no end for itself; its server, started again
 as Docker does when a machine restarts, served from what it had, fetching
-nothing; and failing, it still set its end at 30 minutes. Of 66 deliberate
-mistakes put into the scripts and the template, 64 made a check fail at
-once, and the two that did not got a check that does.
+nothing; and failing, it still set its end at 30 minutes. Given the keys,
+the server told the visits to who sent their key and to nobody else, with a
+name and without one; the page of the map had the address of the tiles;
+and neither key was on the console. Of 148 deliberate mistakes put into the
+scripts and the templates, 144 made a check fail at once, and the four that
+did not got a check that does.
 
 Not run: the map cut out of the Protomaps basemap inside the stand-in image
 (on AWS it was), and the bash of macOS in every branch of the scripts,
@@ -2469,6 +2570,19 @@ restart of the machine was imitated here by starting its container again,
 no more. That CloudFormation would replace a machine for a newer system
 image was not tried: it is what its documentation says of a changed image,
 and `up.sh` does not ask.
+
+Nor the keys, on AWS. That the AWS CLI takes an address with `?`, `&` and
+braces as the value of a parameter, and that CloudFormation hands both
+keys to the script of the machine, is how the two are documented and how
+the stand-ins behave; neither was run there, nor was `visits.sh` against
+the real site.
+
+Nor the weekly reminder. Its template passes `cfn-lint`, and its parts are
+the documented ones: a schedule of EventBridge Scheduler whose target is
+the publishing of Amazon SNS itself, as a role that may do only that. That
+AWS makes the role in time for the schedule, sends the confirmation, and
+delivers the message with its subject and its lines as written, was not
+seen.
 
 ## Where the questions have answers
 
@@ -2805,7 +2919,8 @@ before the first way is read.
 update-portfolio.sh       installs a newer portfolio-geo*.zip from ~/Downloads into the project
 Dockerfile                the image: the programs and go-pmtiles, no data
 compose.yaml              the site in containers on this machine: setup, then server
-deploy/aws                the demo on AWS: stack.yaml, and up.sh, status.sh, down.sh
+deploy/aws                the demo on AWS: stack.yaml, and up.sh, status.sh, down.sh, visits.sh, menu.sh;
+                          reminder.yaml, and reminder-on.sh, reminder-off.sh
 docs/data-files           from the .osm.pbf to the files of the data folder: the decoding, the phases, every file to the byte
 docs/cidade-conectada     notes, in Portuguese, on a product imagined on top of this code; its first endpoints are in internal/api
 cmd/geobuild              .osm.pbf -> store files

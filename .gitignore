@@ -3,3 +3,5 @@
 visits.csv
 visits.csv.new
 lixo.txt
+# What visits.sh fetches, when there is no Downloads folder to write it to.
+visits-*.csv

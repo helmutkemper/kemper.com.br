@@ -88,6 +88,36 @@ Parameters:
       Whether the certificate is a test one, from the staging servers of
       Let's Encrypt: no browser trusts it, and it does not count towards the
       few real ones a name may have in a week. For trying the way there.
+  VisitsKey:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: >-
+      The key the visits to the pages are told to: who sends it to
+      /visitas.csv is given the counts. Empty, the visits are counted and
+      told to nobody. The server is given it as it starts.
+    AllowedPattern: '^$|^[A-Za-z0-9._~-]{16,200}$'
+    ConstraintDescription: sixteen or more letters, digits, dots, hyphens, underscores or tildes, or nothing
+  TilesOnline:
+    Type: String
+    Default: ''
+    NoEcho: true
+    Description: >-
+      The address of tiles on the internet for the parts of the map the file
+      of tiles does not cover, with {z}, {x} and {y} in it. It may carry a
+      key, which every visitor of the page is then shown. Empty, the map
+      ends where the file does.
+    AllowedPattern: '^$|^https://[A-Za-z0-9._~:/?&=%{}+,@-]{1,500}$'
+    ConstraintDescription: an address that starts with https://, with no space, quote or sign the shell reads in it, or nothing
+  KeysMark:
+    Type: String
+    Default: ''
+    Description: >-
+      Which of the two above were given, v for the key of the visits and t
+      for the tiles, and a number that changes when either does. AWS does
+      not tell the two back; it tells this, and by it the scripts know a
+      machine that was given other keys than the ones asked for.
+    AllowedPattern: '^$|^v?t?-[0-9]+$'
 
 Conditions:
   HasSite: !Not [!Equals [!Ref SiteName, '']]
@@ -233,18 +263,31 @@ Resources:
           # from now on the address answers: with those steps first, with
           # the site after.
           follower=""
+          # The keys the server is given, when there are any: the one the
+          # visits are told to goes in its environment, and the tiles the
+          # map goes on with where its file ends are a flag. Neither can
+          # have a quote in it, and neither is written anywhere by this.
+          visits_key='${VisitsKey}'
+          tiles_online='${TilesOnline}'
+          # Which keys there are is told by their mark, the one the stack
+          # keeps: v for the key of the visits, t for the tiles.
+          [ -z '${KeysMark}' ] || say "keys given to the server, by their mark: ${KeysMark}"
+          given=()
+          [ -z "$visits_key" ] || given+=(-e "VISITS_KEY=$visits_key")
+          beyond=()
+          [ -z "$tiles_online" ] || beyond+=(-tiles-online "$tiles_online")
           serve() { # the flags that say what to set up
             docker rm -f geoserver >/dev/null 2>&1 || true
             if [ -n "$site" ]; then
               # Over HTTPS, at the one address of the site. Port 80 only
               # sends who comes to it over there.
               docker run -d --name geoserver --restart unless-stopped -p 80:8080 -p 443:8443 \
-                -v /var/lib/geo:/data -v /var/lib/geo-tls:/tls:ro portfolio-geo \
+                -v /var/lib/geo:/data -v /var/lib/geo-tls:/tls:ro "${!given[@]}" portfolio-geo \
                 geoserver -data /data -addr :8080 -https-addr :8443 \
-                -tls-cert /tls/cert.pem -tls-key /tls/key.pem -site "https://$site" "$@"
+                -tls-cert /tls/cert.pem -tls-key /tls/key.pem -site "https://$site" "${!beyond[@]}" "$@"
             else
-              docker run -d --name geoserver --restart unless-stopped -p 80:8080 -v /var/lib/geo:/data portfolio-geo \
-                geoserver -data /data -addr :8080 "$@"
+              docker run -d --name geoserver --restart unless-stopped -p 80:8080 -v /var/lib/geo:/data "${!given[@]}" portfolio-geo \
+                geoserver -data /data -addr :8080 "${!beyond[@]}" "$@"
             fi
             # What the server writes is written here too, while it sets
             # itself up, for whoever reads this from outside.
