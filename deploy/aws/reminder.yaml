@@ -1,0 +1,100 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  A reminder, by e-mail, that the site of the stack beside this one is up on
+  AWS and being paid for: once a week, for as long as this stack is there.
+  It is a stack of its own, so that it comes and goes without the machine of
+  the site being touched. Used by reminder-on.sh, reminder-off.sh, down.sh
+  and status.sh.
+
+Parameters:
+  Email:
+    Type: String
+    NoEcho: true
+    Description: >-
+      The address the reminder is sent to. AWS writes to it once, asking for
+      the address to be confirmed, and sends nothing else until the link in
+      that message is opened.
+    AllowedPattern: '^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,180}\.[A-Za-z]{2,24}$'
+    ConstraintDescription: an e-mail address, with no space or quote in it
+  Site:
+    Type: String
+    Description: The address of the site the reminder speaks of, as its stack tells it.
+    AllowedPattern: '^https?://[A-Za-z0-9.-]{1,200}/$'
+  Machine:
+    Type: String
+    Description: The kind of machine the site is on, which the reminder names.
+    AllowedPattern: '^[a-z0-9.-]{1,40}$'
+
+Resources:
+  # What is published here goes to who subscribed: the one address.
+  Topic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: Site na AWS
+
+  Reader:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref Topic
+      Protocol: email
+      Endpoint: !Ref Email
+
+  # The schedule publishes as this role, which can publish to that topic
+  # and do nothing else, and which only the schedules of this account take.
+  Sender:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: publish-the-reminder
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: sns:Publish
+                Resource: !Ref Topic
+
+  # Every Monday at nine in the morning, by the clock of Recife, where the
+  # one who reads it is. The subject is plain letters, which is all a
+  # subject of this service may have; the message is in Portuguese, the
+  # language of its reader. It says what is known here: that the site was
+  # brought up and was not taken down by the scripts, not that it answers.
+  Weekly:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Description: The weekly reminder that the site is up on AWS and being paid for.
+      ScheduleExpression: cron(0 9 ? * MON *)
+      ScheduleExpressionTimezone: America/Recife
+      FlexibleTimeWindow:
+        Mode: 'OFF'
+      State: ENABLED
+      Target:
+        Arn: arn:aws:scheduler:::aws-sdk:sns:publish
+        RoleArn: !GetAtt Sender.Arn
+        Input: !Sub >-
+          {"TopicArn": "${Topic}",
+          "Subject": "Lembrete: site ligado na AWS",
+          "Message": "Lembrete semanal.\n\nO site ${Site} foi posto no ar na AWS
+          e não foi derrubado desde então. A máquina (${Machine}) continua sendo cobrada,
+          e o IP fixo também, se houver.\n\nPara conferir: abra ${Site} ou rode
+          bash deploy/aws/menu.sh\nPara desligar e parar de pagar: no menu, opção 3
+          (derrubar o site) ou opção 5 (apagar tudo).\n\nEste aviso sai toda segunda-feira
+          às 9h, pelo horário do Recife, e é desligado junto com o site. Ele diz que o site
+          não foi derrubado, não que está respondendo."}
+
+Outputs:
+  TopicArn:
+    Description: Where the reminder is published, and by which its reader is found.
+    Value: !Ref Topic
+  Site:
+    Description: The site the reminder speaks of.
+    Value: !Ref Site
