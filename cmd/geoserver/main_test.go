@@ -108,18 +108,60 @@ func TestPageAndPaths(t *testing.T) {
 		!strings.Contains(home, `href="/assets/site.css"`) || strings.Contains(home, "/api/") || strings.Contains(home, "/mapa") {
 		t.Errorf("home page: status %d, %d bytes", status, len(home))
 	}
-	// It opens with who made it and what he is looking for, and with the
-	// ways to reach him: nothing about the map, which is one of the things
-	// the site has. The name of the tab and what a pasted link shows say the
-	// same.
-	// Where his profile is, as the profile itself says.
+	// The strip at the top of the home page stays in sight while the page
+	// runs under it: the class "sections" does it, in the style sheet, and
+	// only it. The strip has a link to each section of the page, in the
+	// order of the page, the last one, the way to reach him, as a button;
+	// the script marks the one being read. The other pages keep the strip
+	// they had.
+	strip := home[strings.Index(home, `<header class="masthead sections">`):]
+	strip = strip[:strings.Index(strip, "</header>")]
+	if !strings.Contains(strip, `<a class="name" href="/" aria-current="page">Helmut Kemper</a>
+  <nav aria-label="Seções">
+    <a href="#demonstracoes">Demonstrações</a>
+    <a href="#experiencia">Experiência</a>
+    <a href="#numeros">Números</a>
+    <a class="reach" href="#contato">Contato</a>
+  </nav>`) || strings.Count(home, `class="masthead`) != 1 {
+		t.Errorf("the strip of the home page is not its name and a link to each section, the last as a button:\n%s", strip)
+	}
+	last := 0
+	for _, section := range []string{"demonstracoes", "experiencia", "numeros", "contato"} {
+		at := strings.Index(home, `<section id="`+section+`">`)
+		if at < last || at < 0 {
+			t.Errorf("the section %q is not in the page, or not in the order of the strip: at %d after %d", section, at, last)
+		}
+		last = at
+	}
+	if strings.Count(home, `<section id="`) != 4 || !strings.Contains(home, "link.setAttribute('aria-current', 'location')") || !strings.Contains(home, "querySelectorAll('.masthead.sections nav a')") {
+		t.Errorf("the home page has %d sections with a name, want the 4 of the strip, or its script does not mark the one being read", strings.Count(home, `<section id="`))
+	}
+	_, sheet := get(t, site, "GET", "/assets/site.css")
+	if strings.Count(sheet, "position: sticky") != 1 || !strings.Contains(sheet, ".masthead.sections { position: sticky; top: 0;") || strings.Count(sheet, "scroll-margin-top") != strings.Count(sheet, ".masthead.sections ~ .page [id] { scroll-margin-top") ||
+		!strings.Contains(sheet, `.masthead.sections nav a[aria-current="location"]`) || !strings.Contains(sheet, ".masthead.sections { top: -2.65rem;") {
+		t.Errorf("the style sheet does not hold in sight the strip of the home page, and only it")
+	}
+	for name, other := range map[string][]byte{"panel.html": panelPage, "observability.html": observabilityPage, "game.html": gamePage} {
+		if !strings.Contains(string(other), `<header class="masthead">`) || strings.Contains(string(other), "masthead sections") {
+			t.Errorf("%s: its strip is not the one it had", name)
+		}
+	}
+	// It opens with who made it, what he is looking for and where he has
+	// worked, and with the ways to reach him and to read the code of this
+	// site: nothing about the map, which is one of the things the site has.
+	// The name of the tab and what a pasted link shows say the same.
+	// Where his profile is, as the profile itself says, and where the code
+	// of the site is.
 	const profile = "https://www.linkedin.com/in/helmut-kemper-93a5441b"
+	const code = "https://github.com/helmutkemper/kemper.com.br"
 	opening, demos := strings.Index(home, `<div class="opening">`), strings.Index(home, `<section id="demonstracoes">`)
 	if opening < 0 || demos < opening {
 		t.Fatalf("the home page is not an opening and then the demonstrations: at %d, %d", opening, demos)
 	}
 	for _, part := range []string{"<h1>25 anos fazendo software rápido e barato de manter.</h1>",
-		"Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.", `href="#demonstracoes"`, `href="` + profile + `"`, `href="https://github.com/helmutkemper"`} {
+		`<p class="who">Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.</p>`,
+		`<p class="who">Fui líder técnico na TradersClub, na Certsys, na Ahgora e na Overalt, e desenvolvedor Go na CI&amp;T.</p>`,
+		`href="#demonstracoes"`, `href="` + profile + `"`, `<a href="` + code + `">Código deste site no GitHub</a>`} {
 		if !strings.Contains(home[opening:demos], part) {
 			t.Errorf("the opening of the home page lacks %q", part)
 		}
@@ -128,6 +170,9 @@ func TestPageAndPaths(t *testing.T) {
 		if strings.Contains(home[opening:demos], word) {
 			t.Errorf("the opening of the home page has %q", word)
 		}
+	}
+	if strings.Count(home[opening:demos], `<p class="who">`) != 2 {
+		t.Errorf("the opening of the home page has %d lines on who he is, want 2", strings.Count(home[opening:demos], `<p class="who">`))
 	}
 	// The demonstrations come in three areas. The maps say why there is no
 	// database, show what the server answered when the page opened, and
@@ -142,7 +187,7 @@ func TestPageAndPaths(t *testing.T) {
 		area     string
 		has, not []string
 	}{
-		{"the maps", home[maps:observability], []string{"<h3>Mapas</h3>", "Tudo aqui roda sem banco de dados.", "é um serviço a menos para pagar e manter, e a velocidade não sofre.", `<div class="live"`, `id="answer"`, `id="por-que-porto-alegre"`,
+		{"the maps", home[maps:observability], []string{"<h3>Mapas</h3>", "Tudo aqui roda sem banco de dados.", "é um serviço a menos para pagar e manter, e a velocidade não sofre.", `<div class="live"`, `id="answer"`, `id="por-que-porto-alegre"`, `<p id="como-funciona">Por dentro: `,
 			`href="/painel/pontos-de-interesse/"`, `href="/painel/rota/"`, `href="/painel/na-rota/"`, `href="/painel/ruas/"`, `href="/painel/paradas/"`, `href="/painel/onibus/"`, `href="/painel/construcoes/"`, `href="` + gameAddress + `"`},
 			[]string{"/observabilidade/", "Rastreador"}},
 		{"the observability", home[observability:hardware], []string{"<h3>Observabilidade</h3>", `<a class="title" href="/observabilidade/">O servidor ao vivo</a>`, `<span class="state ready">Pronta</span>`}, []string{"/painel/", "Rastreador", gameAddress + `"`}},
@@ -162,6 +207,29 @@ func TestPageAndPaths(t *testing.T) {
 			}
 		}
 	}
+	// How it is done, under why there is no database and before what the
+	// server answered: what the README of the project says, and no more.
+	// The same address as the opening gives leads to the rest.
+	how := strings.Index(home, `<p id="como-funciona">`)
+	if how < maps || how > strings.Index(home, `<div class="live"`) || how < strings.Index(home, "Tudo aqui roda sem banco de dados.") {
+		t.Fatalf("how it is done is not between why there is no database and what the server answered: at %d", how)
+	}
+	inside := home[how : how+strings.Index(home[how:], "</p>")]
+	for _, part := range []string{"os arquivos do mapa são mapeados em memória, só para leitura", "o programa não aloca nada para os dados", "o mapa é dividido numa grade de células", "um índice ordenado por célula leva aos candidatos por busca binária",
+		"uma consulta lê só as células sob a área pedida, e não o mapa inteiro", "As rotas usam o algoritmo de Dijkstra sobre o tempo de viagem, com custo para as conversões", "Tudo só com a biblioteca padrão do Go",
+		`<a href="` + code + `">repositório deste site</a>`} {
+		if !strings.Contains(inside, part) {
+			t.Errorf("how it is done lacks %q", part)
+		}
+	}
+	for _, other := range []string{"R-tree", "geohash", "A*", "hierarquia", "cache", "o tamanho do país"} {
+		if strings.Contains(inside, other) {
+			t.Errorf("how it is done has %q, which is not how it is done", other)
+		}
+	}
+	if strings.Count(home, `href="`+code+`"`) != 2 || strings.Count(home, `href="https://github.com/helmutkemper"`) != 1 || strings.Index(home, `href="https://github.com/helmutkemper"`) < strings.Index(home, `<section id="contato">`) {
+		t.Errorf("the home page leads to the code of the site %d times and to his page at GitHub %d times; want 2, and 1 among the ways to reach him", strings.Count(home, `href="`+code+`"`), strings.Count(home, `href="https://github.com/helmutkemper"`))
+	}
 	if strings.Count(home[demos:end], "<li>") != 10 || strings.Count(home[maps:observability], "<li>") != 8 || strings.Count(home, `<div class="area"`) != 3 {
 		t.Errorf("the home page lists %d demonstrations, %d of them of maps, in %d areas; want 10, 8 and 3", strings.Count(home[demos:end], "<li>"), strings.Count(home[maps:observability], "<li>"), strings.Count(home, `<div class="area"`))
 	}
@@ -175,38 +243,71 @@ func TestPageAndPaths(t *testing.T) {
 		t.Error("the home page has more than one headline, or still says what the opening now says in another way")
 	}
 	// After the demonstrations, the experience: the technologies by name, to
-	// be found at a glance, and then where the work was done, from the most
-	// recent, as the profile at LinkedIn tells it. Nothing a visitor cannot
-	// check there.
+	// be found at a glance, then four problems he solved, as he tells them,
+	// and then where the work was done, from the most recent, as the profile
+	// at LinkedIn tells it.
 	numbers := strings.Index(home, `<section id="numeros">`)
 	if numbers < end {
 		t.Fatalf("the experience is not between the demonstrations and the numbers: at %d, %d", end, numbers)
 	}
 	experience := home[end:numbers]
-	words, jobs := strings.Index(experience, `<ul class="stack">`), strings.Index(experience, `<ol class="jobs" reversed>`)
-	if words < 0 || jobs < words {
-		t.Fatalf("the experience is not the technologies and then the work: at %d, %d", words, jobs)
+	words, solved, jobs := strings.Index(experience, `<ul class="stack">`), strings.Index(experience, `<ul class="cases">`), strings.Index(experience, `<ol class="jobs" reversed>`)
+	if words < 0 || solved < words || jobs < solved {
+		t.Fatalf("the experience is not the technologies, the problems and then the work: at %d, %d, %d", words, solved, jobs)
 	}
 	var stack []string
-	for _, item := range strings.Split(experience[words:jobs], "<li>")[1:] {
+	for _, item := range strings.Split(experience[words:words+strings.Index(experience[words:], "</ul>")], "<li>")[1:] {
 		stack = append(stack, item[:strings.Index(item, "</li>")])
 	}
 	if strings.Join(stack, ", ") != "Go, C/C++, Microsserviços, Teste de caos, NATS, gRPC, Docker, ESP32" || !strings.Contains(experience, "<h2>Experiência</h2>") ||
 		!strings.Contains(experience, `<p class="lead">As tecnologias com que trabalho, e onde trabalhei.</p>`) {
 		t.Errorf("the experience: %q, in\n%s", stack, experience)
 	}
+	// What follows a mark in a piece of the page, up to the next tag.
+	part := func(item, open string) string {
+		at := strings.Index(item, open)
+		if at < 0 {
+			return "?"
+		}
+		return item[at+len(open) : at+len(open)+strings.Index(item[at+len(open):], "<")]
+	}
+	// The problems: each with a name and the place it was at, under a
+	// heading of their own, and the places of work under another. The second
+	// leads to the picture he keeps of it and to the page of this site that
+	// answers a like question, and the last to the tool it names. No figure
+	// is in them: none was measured.
+	cases := experience[solved : solved+strings.Index(experience[solved:], "</ul>")]
+	var told []string
+	for _, item := range strings.Split(cases, "<li>")[1:] {
+		told = append(told, part(item, `<p class="case">`)+" | "+part(item, `<p class="where">`))
+	}
+	if want := []string{
+		"Falhas achadas antes de chegar à produção | Ahgora Sistemas",
+		"Mapas para um sistema que não aceitava mapas | Ahgora Sistemas",
+		"Um sistema lento, medido e refeito por partes | TradersClub",
+		"Banco de dados testado fora da produção | Certsys Tecnologia da Informação, alocado num banco",
+	}; strings.Join(told, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the problems:\n%s\nwant:\n%s", strings.Join(told, "\n"), strings.Join(want, "\n"))
+	}
+	for _, said := range []string{"Criei um sistema de teste de caos que roda os microsserviços no computador de quem desenvolve, com dados simulados, e provoca as falhas antes de o projeto subir para os servidores.",
+		"os computadores de desenvolvimento tinham pouca memória e pouco disco", "Era preciso um relógio de ponto para motoristas de caminhão", "Escrevi em Go as funções de mapa.",
+		`<a href="https://github.com/helmutkemper/geoImages/blob/master/IMG-6235.JPG">uma imagem dele</a>`, `A demonstração <a href="/painel/na-rota/">Na rota</a>, deste site, responde a uma pergunta parecida.`,
+		"Medi o código por partes, com benchmarks, para achar as mais lentas, e a refatoração começou pelas mais críticas.", `Levei para o projeto o <a href="https://github.com/XiaoMi/soar">SOAR</a>, a ferramenta de código aberto da Xiaomi para otimizar consultas SQL no MySQL, rodando offline, para testar`} {
+		if !strings.Contains(cases, said) {
+			t.Errorf("the problems lack %q", said)
+		}
+	}
+	if strings.Count(cases, "<a ") != 3 || strings.ContainsAny(strings.ReplaceAll(cases, "IMG-6235.JPG", ""), "0123456789%") || strings.Contains(cases, " vezes") {
+		t.Errorf("the problems have %d links, want 3, or a figure, and none was measured", strings.Count(cases, "<a "))
+	}
+	if first, second := strings.Index(experience, "<h3>Problemas que resolvi</h3>"), strings.Index(experience, "<h3>Onde trabalhei</h3>"); first < words || first > solved || second < solved || second > jobs || strings.Count(experience, "<h3>") != 2 {
+		t.Errorf("the experience has %d headings; want that of the problems before them and that of the places of work before them: at %d, %d", strings.Count(experience, "<h3>"), first, second)
+	}
 	// Each place of work: when, what he was there, and where. In the order
 	// of the profile, which is that of time, backwards.
 	var worked []string
 	for _, item := range strings.Split(experience[jobs:], "<li>")[1:] {
-		part := func(open string) string {
-			at := strings.Index(item, open)
-			if at < 0 {
-				return "?"
-			}
-			return item[at+len(open) : at+len(open)+strings.Index(item[at+len(open):], "<")]
-		}
-		worked = append(worked, part(`<span class="when">`)+" | "+part(`<p class="role">`)+" | "+part(`<p class="where">`))
+		worked = append(worked, part(item, `<span class="when">`)+" | "+part(item, `<p class="role">`)+" | "+part(item, `<p class="where">`))
 	}
 	if want := []string{
 		"set. 2023 a mar. 2026 | Desenvolvedor Go | CI&amp;T, Florianópolis",
@@ -246,9 +347,14 @@ func TestPageAndPaths(t *testing.T) {
 	if !strings.Contains(why, "O site guarda só o mapa do Sul do Brasil, que é bem menor que o do país inteiro: assim ele cabe numa máquina pequena e barata. O programa é o mesmo com o Brasil todo") {
 		t.Errorf("why only the South: %s", why)
 	}
-	for _, gone := range []string{"procuro emprego", "desempreg", "reduz o custo"} {
+	for _, gone := range []string{"procuro emprego", "desempreg"} {
 		if strings.Contains(home, gone) {
 			t.Errorf("the home page still has %q", gone)
+		}
+	}
+	for _, gone := range []string{"custo", "emprego", "vaga"} {
+		if strings.Contains(why, gone) {
+			t.Errorf("why only the South still has %q", gone)
 		}
 	}
 	if !strings.Contains(home, `<a href="#experiencia">Experiência</a>`) {

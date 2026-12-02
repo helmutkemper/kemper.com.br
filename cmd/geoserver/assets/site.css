@@ -60,6 +60,34 @@ a:hover { color: var(--ink); }
 .masthead nav a { color: var(--soft); text-decoration: none; }
 .masthead nav a:hover, .masthead nav a[aria-current="page"] { color: var(--ink); text-decoration: underline; }
 
+/* On the home page the strip stays in sight while the page runs under it,
+   marks the section being read and has the way to reach him as a button.
+   The other pages keep the strip above: theirs has no "sections". What a
+   link of the page leads to stops under the strip, not behind it. */
+.masthead.sections { position: sticky; top: 0; z-index: 5; align-items: center; padding-top: 0.7rem; padding-bottom: 0.7rem; background: var(--paper); }
+.masthead.sections nav { align-items: center; gap: 0.3rem; }
+.masthead.sections nav a { padding: 0.4rem 0.7rem; border-radius: 3px; color: var(--ink); font-weight: 500; }
+.masthead.sections nav a:hover { background: var(--mist); text-decoration: none; }
+.masthead.sections nav a[aria-current="location"] { text-decoration: underline; text-decoration-color: var(--tide); text-decoration-thickness: 2px; text-underline-offset: 0.4em; }
+.masthead.sections nav a.reach { margin-left: 0.6rem; background: var(--ink); color: var(--paper); font-weight: 600; font-stretch: 108%; }
+.masthead.sections nav a.reach:hover, .masthead.sections nav a.reach[aria-current="location"] { background: var(--tide); color: #fff; text-decoration: none; }
+.masthead.sections ~ .page [id] { scroll-margin-top: 4.5rem; }
+@media (max-width: 720px) {
+  /* On a phone the name goes up with the page and the sections stay, in a
+     line of their own, as wide as the window: the strip is held above the
+     window by the height of the name. Where the window is too narrow for
+     one line, the sections take two, and both stay. */
+  .masthead.sections { top: -2.65rem; row-gap: 0.4rem; padding-bottom: 0.45rem; }
+  .masthead.sections nav { width: 100%; justify-content: space-between; gap: 0 0.3rem; font-size: 0.88rem; }
+  .masthead.sections nav a { padding: 0.45rem 0.1rem; }
+  .masthead.sections nav a:first-child { padding-left: 0; }
+  .masthead.sections nav a.reach { margin-left: 0; padding: 0.45rem 0.5rem; }
+  .masthead.sections ~ .page [id] { scroll-margin-top: 3.6rem; }
+}
+@media (max-width: 380px) {
+  .masthead.sections nav { font-size: 0.82rem; }
+}
+
 /* --- the home page ---------------------------------------------------------- */
 
 .page { padding: 0 var(--side); }
@@ -78,6 +106,7 @@ a:hover { color: var(--ink); }
 
 /* Who says it, and what he is looking for: right under the headline. */
 .opening .who { margin: clamp(1.3rem, 3vw, 1.9rem) 0 0; max-width: var(--measure); font-size: clamp(1.15rem, 2.2vw, 1.35rem); line-height: 1.45; color: var(--ink); }
+.opening .who + .who { margin-top: 0.6rem; color: var(--soft); }
 
 /* What the server answered when this page opened. The beacon marks it as
    measured now, not written beforehand. */
@@ -136,11 +165,24 @@ section > p { max-width: var(--measure); margin: 0.6rem 0; }
 .stack { list-style: none; margin: 1.1rem 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.45rem 1.7rem; }
 .stack li { font-weight: 650; font-stretch: 110%; font-size: 1.125rem; }
 
+/* The two parts of the experience have a heading each, as the areas of the
+   demonstrations have. */
+#experiencia > h3 { margin: clamp(2rem, 4.5vw, 2.8rem) 0 0.3rem; font-size: 1.2rem; line-height: 1.25; font-weight: 700; font-stretch: 112%; letter-spacing: -0.008em; }
+
+/* Problems that were solved: what it was, in the weight of a title, where,
+   and a few lines of how. No order among them, and no marks. */
+.cases { list-style: none; margin: 1rem 0 0; padding: 0; max-width: 56rem; }
+.cases li { padding: 1.05rem 0; border-top: 1px solid var(--mist); }
+.cases li:last-child { border-bottom: 1px solid var(--mist); }
+.cases p { margin: 0.35rem 0 0; max-width: 68ch; color: var(--soft); }
+.cases .case { margin: 0; color: var(--ink); font-weight: 650; font-stretch: 110%; font-size: 1.125rem; }
+.cases .where { margin: 0.05rem 0 0; color: var(--ink); }
+
 /* Where the work was done, from the most recent: when on the left, in the
    colour of what is beside the point; then what and where, and a few lines
    of what was done there. A list in the order of time, with no numbers
    shown: the dates say the order. */
-.jobs { list-style: none; margin: 1.6rem 0 1rem; padding: 0; max-width: 56rem; }
+.jobs { list-style: none; margin: 1rem 0 1rem; padding: 0; max-width: 56rem; }
 .jobs li { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 0.2rem 2rem; align-items: baseline; padding: 1.05rem 0; border-top: 1px solid var(--mist); }
 .jobs li:last-child { border-bottom: 1px solid var(--mist); }
 .jobs .when { color: var(--soft); font-size: 0.95rem; font-variant-numeric: tabular-nums; }

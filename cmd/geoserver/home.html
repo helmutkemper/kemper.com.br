@@ -20,13 +20,17 @@
      by itself is marked with an id and filled in by the script at the end,
      from what the server answers. -->
 
-<header class="masthead">
+<!-- The strip of this page stays in sight while the page runs under it: the
+     class "sections" does it, in site.css. Each link is to a section of
+     this page, in the order of the page; the script at the end marks the one
+     being read. -->
+<header class="masthead sections">
   <a class="name" href="/" aria-current="page">Helmut Kemper</a>
   <nav aria-label="Seções">
     <a href="#demonstracoes">Demonstrações</a>
     <a href="#experiencia">Experiência</a>
     <a href="#numeros">Números</a>
-    <a href="#contato">Contato</a>
+    <a class="reach" href="#contato">Contato</a>
   </nav>
 </header>
 
@@ -34,11 +38,12 @@
   <div class="opening">
     <h1>25 anos fazendo software rápido e barato de manter.</h1>
     <p class="who">Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.</p>
+    <p class="who">Fui líder técnico na TradersClub, na Certsys, na Ahgora e na Overalt, e desenvolvedor Go na CI&amp;T.</p>
 
     <div class="actions">
       <a class="button" href="#demonstracoes">Ver as demonstrações</a>
       <a href="https://www.linkedin.com/in/helmut-kemper-93a5441b">LinkedIn</a>
-      <a href="https://github.com/helmutkemper">Código no GitHub</a>
+      <a href="https://github.com/helmutkemper/kemper.com.br">Código deste site no GitHub</a>
     </div>
   </div>
 
@@ -49,6 +54,7 @@
     <div class="area" id="mapas">
       <h3>Mapas</h3>
       <p>Tudo aqui roda sem banco de dados. O servidor guarda o mapa em arquivos próprios e procura direto neles: é um serviço a menos para pagar e manter, e a velocidade não sofre.</p>
+      <p id="como-funciona">Por dentro: os arquivos do mapa são mapeados em memória, só para leitura, de modo que o programa não aloca nada para os dados e o sistema operacional mantém na RAM as páginas em uso. Para achar o que há perto de um ponto, o mapa é dividido numa grade de células, e um índice ordenado por célula leva aos candidatos por busca binária: uma consulta lê só as células sob a área pedida, e não o mapa inteiro. As rotas usam o algoritmo de Dijkstra sobre o tempo de viagem, com custo para as conversões. Tudo só com a biblioteca padrão do Go; o código e a explicação completa estão no <a href="https://github.com/helmutkemper/kemper.com.br">repositório deste site</a>.</p>
 
       <div class="live" aria-live="polite">
         <p class="waiting" id="waiting">Perguntando ao servidor que entregou esta página…</p>
@@ -141,6 +147,31 @@
       <li>Docker</li>
       <li>ESP32</li>
     </ul>
+    <h3>Problemas que resolvi</h3>
+    <ul class="cases">
+      <li>
+        <p class="case">Falhas achadas antes de chegar à produção</p>
+        <p class="where">Ahgora Sistemas</p>
+        <p>O produto principal era um monólito em PHP. Quando a migração para microsserviços em Node.js começou, apareciam em produção falhas que o desenvolvimento não previa. Criei um sistema de teste de caos que roda os microsserviços no computador de quem desenvolve, com dados simulados, e provoca as falhas antes de o projeto subir para os servidores. O sistema de caos da Netflix, de que muito se falava na época, não servia à empresa: os computadores de desenvolvimento tinham pouca memória e pouco disco.</p>
+      </li>
+      <li>
+        <p class="case">Mapas para um sistema que não aceitava mapas</p>
+        <p class="where">Ahgora Sistemas</p>
+        <p>Era preciso um relógio de ponto para motoristas de caminhão, e o sistema antigo, em PHP, não aceitava mapas. Escrevi em Go as funções de mapa. Um dos experimentos permitia ao sistema da empresa mostrar pontos de descanso e postos de combustível só do lado da estrada em que o caminhoneiro está: <a href="https://github.com/helmutkemper/geoImages/blob/master/IMG-6235.JPG">uma imagem dele</a>. A demonstração <a href="/painel/na-rota/">Na rota</a>, deste site, responde a uma pergunta parecida.</p>
+      </li>
+      <li>
+        <p class="case">Um sistema lento, medido e refeito por partes</p>
+        <p class="where">TradersClub</p>
+        <p>O sistema vinha de um projeto de código aberto, adaptado ao longo do tempo às necessidades da empresa, e tinha ficado muito lento: havia laços desnecessários para apagar dados de maps do Go. Medi o código por partes, com benchmarks, para achar as mais lentas, e a refatoração começou pelas mais críticas. Também mostrei como usar o sistema de caos para achar problemas antes de os microsserviços subirem para a produção.</p>
+      </li>
+      <li>
+        <p class="case">Banco de dados testado fora da produção</p>
+        <p class="where">Certsys Tecnologia da Informação, alocado num banco</p>
+        <p>Levei para o projeto o <a href="https://github.com/XiaoMi/soar">SOAR</a>, a ferramenta de código aberto da Xiaomi para otimizar consultas SQL no MySQL, rodando offline, para testar o comportamento do banco de dados de algumas aplicações e reduzir o tempo de resposta do servidor, o que reduz o custo de manter o projeto.</p>
+      </li>
+    </ul>
+
+    <h3>Onde trabalhei</h3>
     <ol class="jobs" reversed>
       <li>
         <span class="when">set. 2023 a mar. 2026</span>
@@ -249,6 +280,26 @@
 
 <script>
 'use strict';
+
+// The strip at the top marks the section being read: the last one whose top
+// has gone under the strip. Before the first, none is marked; at the end of
+// the page the last one is, however short it is. Without this script the
+// links of the strip still lead to their sections.
+const marks = [...document.querySelectorAll('.masthead.sections nav a')];
+const parts = marks.map((link) => document.getElementById(link.hash.slice(1)));
+const mark = () => {
+  const line = document.querySelector('.masthead').getBoundingClientRect().bottom + 24;
+  let reading = -1;
+  parts.forEach((part, index) => { if (part.getBoundingClientRect().top <= line) reading = index; });
+  if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) reading = parts.length - 1;
+  marks.forEach((link, index) => {
+    if (index === reading) link.setAttribute('aria-current', 'location');
+    else link.removeAttribute('aria-current');
+  });
+};
+addEventListener('scroll', mark, { passive: true });
+addEventListener('resize', mark);
+mark();
 
 // The opening of the page is answered by the server itself: what it holds,
 // and three real questions, timed. Without an answer the page says less, and

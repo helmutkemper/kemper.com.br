@@ -187,7 +187,7 @@ func TestBlocked(t *testing.T) {
 			}
 		}
 		without := scripts.ReplaceAllString(string(page), "")
-		if shown[:window]+shown[window+len(popup):] != without || !strings.Contains(shown, "<title>") || !strings.Contains(shown, `class="masthead"`) ||
+		if shown[:window]+shown[window+len(popup):] != without || !strings.Contains(shown, "<title>") || !strings.Contains(shown, `class="masthead`) ||
 			!(strings.Contains(shown, `rel="stylesheet"`) || strings.Contains(shown, "<style>")) {
 			t.Errorf("%s: the page under the window is not the page without its scripts", name)
 		}

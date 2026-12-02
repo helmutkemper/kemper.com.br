@@ -1176,18 +1176,31 @@ answered, at `/observabilidade/`, and a driving game, at `/jogo/`.
 
 The home page (`cmd/geoserver/home.html`) is about who made the site, and
 the site is what he shows: it opens with what he does, what he is looking
-for and the ways to reach him, and nothing about maps. Then come the
+for, where he led and where he worked last, and the ways to his profile
+and to the code of this site, and nothing about maps. The page is long,
+eight windows on a desk and twelve on a phone, so the strip at its top,
+with his name and a link to each of its four sections, stays in sight while
+the page runs under it: it marks the section being read, and its last link,
+the way to reach him, is a button. On a phone the name goes up with the
+page and the links stay, in one line. This is of the home page alone, a
+class in `site.css` and a few lines of its script; the other pages keep the
+strip above, as it was. Then come the
 demonstrations, those that are ready and those that are not, in three areas:
 the maps, what the server tells about itself, and what is made with
 hardware. Its texts are in that file, to be edited by hand. One part of the
-area of the maps is not: under a few lines on why the site has no database,
+area of the maps is not: under a few lines on why the site has no database
+and on how the server finds things without one (the files mapped in memory,
+the grid of cells, Dijkstra on travel time: what this file says at length,
+in five lines, with the address of this repository),
 the page asks the server, as it loads, what it holds (`GET /v1/dataset`)
 and three real questions about what is around the Mercado Público of Porto
 Alegre (cash machines and banks, bus stops, bus lines), and writes the
 answers and the time the server says they took. Under it a note says why
 Porto Alegre: the map of the South is smaller than the country's, and
 fits a small and cheap machine. After the demonstrations comes the
-experience: the technologies by name, and then where the work was done,
+experience: the technologies by name, then four problems he solved, each
+with a name, the place and what was done, as he tells them and with no
+figure, since none was measured, and then where the work was done,
 from the most recent, each place with when, what he was there, where, and
 a line or two of what he did, as his profile at LinkedIn tells it and in
 Portuguese. The profile also has a telephone and an address of e-mail,
