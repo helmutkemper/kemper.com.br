@@ -391,6 +391,69 @@ keep_visits() {
 	confirmed "As visitas não puderam ser guardadas. Seguir assim mesmo?"
 }
 
+# --- the site on this computer -----------------------------------------------------------------
+
+# view_here runs the site on this computer, from the code as it is in the
+# folder of the project, for a change to be seen before a machine is given
+# it. Nothing of AWS is touched, and no visit is counted. The server stays
+# in front, writing what it does, until Ctrl+C; the browser is opened at
+# it as soon as it answers, where the system has a way to open one.
+view_here() {
+	local project data local_address="localhost:8080"
+	project="$(cd "$here/../.." && pwd)"
+	data="${PORTFOLIO_GEO_DATA:-$project/data/geo}"
+	echo
+	if ! command -v go >/dev/null 2>&1; then
+		echo "Falta o Go neste computador: o site é compilado na hora, a partir do código da pasta do projeto."
+		return
+	fi
+	echo "O site vai rodar neste computador, com o código como está em $project,"
+	echo "para ver uma mudança antes de subir. Nada na AWS é tocado, e nenhuma visita é contada."
+	echo "  endereço:      http://$local_address/"
+	echo "  dados do mapa: $data"
+	echo "  para parar e voltar ao menu: Ctrl+C"
+	if [ ! -d "$data" ]; then
+		echo "Essa pasta de dados não existe: o servidor baixa o mapa e monta tudo antes (uns 430 MB, alguns"
+		echo "minutos), e a página mostra os passos."
+	fi
+	confirmed "Rodar agora?" || return
+	echo
+	echo "Compilando e subindo (a primeira vez leva um pouco mais)..."
+	busy=1
+	# The browser is opened once the server answers, by a watcher that ends
+	# with it.
+	local opener=""
+	if command -v open >/dev/null 2>&1; then
+		opener="open"
+	elif command -v xdg-open >/dev/null 2>&1; then
+		opener="xdg-open"
+	fi
+	local watcher=""
+	if [ -n "$opener" ] && command -v curl >/dev/null 2>&1; then
+		(
+			tries=0
+			while [ "$tries" -lt 90 ]; do
+				if curl --silent --output /dev/null --max-time 2 "http://$local_address/"; then
+					"$opener" "http://$local_address/" >/dev/null 2>&1 || true
+					break
+				fi
+				sleep 1
+				tries=$((tries + 1))
+			done
+		) &
+		watcher=$!
+	fi
+	if [ -n "$tiles_online" ]; then
+		(cd "$project" && go run ./cmd/geoserver -data "$data" -addr "$local_address" -no-visits -tiles-online "$tiles_online")
+	else
+		(cd "$project" && go run ./cmd/geoserver -data "$data" -addr "$local_address" -no-visits)
+	fi
+	[ -z "$watcher" ] || kill "$watcher" 2>/dev/null || true
+	busy=0
+	echo
+	echo "O site local parou."
+}
+
 # --- what AWS says ----------------------------------------------------------------------
 
 have_aws() { command -v aws >/dev/null 2>&1; }
@@ -989,6 +1052,7 @@ while true; do
   9) Chaves: das visitas e dos tiles on-line
  10) Baixar as visitas contadas pelo site
  11) Lembrete semanal por e-mail: ligar ou desligar
+ 12) Ver o site neste computador, sem AWS
   0) Sair
 END
 	ask "Escolha: "
@@ -1009,6 +1073,7 @@ END
 	9) change_keys ;;
 	10) fetch_visits ;;
 	11) reminder_choice ;;
+	12) view_here ;;
 	0 | q | Q | sair) exit 0 ;;
 	'') continue ;;
 	*) echo "Não há a opção \"$answer\"." ;;

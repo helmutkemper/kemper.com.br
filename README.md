@@ -99,9 +99,10 @@ and the page that was open goes to the site by itself.
 Until 19 November 2026 the site held the whole of Brazil and opened at the
 Marco Zero of Recife. It now holds the South (Paraná, Santa Catarina and Rio
 Grande do Sul) and opens at the Mercado Público of Porto Alegre. The reason
-is the cost of the machine while its author looks for a job: the extract of
-the South is 0.4 GB where the country is 2.1 GB, and the disk, the time to
-build and the memory of the build follow it. The home page says so.
+is the size of the machine: the extract of the South is 0.4 GB where the
+country is 2.1 GB, and the disk, the time to build and the memory of the
+build follow it, so that it fits a small and cheap one. The home page says
+so.
 
 What changed is two defaults and the points the pages open at. The programs
 are the same, and the whole country is one flag away:
@@ -1185,7 +1186,12 @@ and three real questions about what is around the Mercado Público of Porto
 Alegre (cash machines and banks, bus stops, bus lines), and writes the
 answers and the time the server says they took. Under it a note says why
 Porto Alegre: the map of the South is smaller than the country's, and
-cheaper to keep up. The
+fits a small and cheap machine. After the demonstrations comes the
+experience: the technologies by name, and then where the work was done,
+from the most recent, each place with when, what he was there, where, and
+a line or two of what he did, as his profile at LinkedIn tells it and in
+Portuguese. The profile also has a telephone and an address of e-mail,
+which the page does not: a test holds it to that. The
 table of measurements further down is not filled in by the server: it is of
 the whole of Brazil, measured once, on the machine and the day the page
 names. Without an answer the page says less, and no number that was not
@@ -1383,7 +1389,7 @@ for HTTPS that is taken. A script (not in the repository) does the same to
 the program itself with `curl` and `openssl`, with a certificate signed in
 three steps, as Let's Encrypt signs, and with one that signs itself with an
 RSA key: 56 checks. The suites that drive the pages in headless Chrome (the
-home page, the panel, the page of what was answered, the game: 412 checks)
+home page, the panel, the page of what was answered, the game: 418 checks)
 were run against a server over HTTPS, the map drawn from the file of tiles,
 piece by piece, in HTTP/2. Of 69 deliberate mistakes put into the code, 68
 made a test fail at once; the one that did not, HTTPS listened for at the
@@ -2365,9 +2371,9 @@ top it says what there is on AWS at that moment and what of it is being paid
 for: the machine, the fixed address, both, or nothing. Below, by number: see
 what the machine is doing, bring the site up, take it down, give the fixed
 address back, remove everything, log in, install or update the AWS CLI, the
-choices, the keys, fetching the visits, and the weekly reminder. It does
-nothing to AWS that the scripts beside it do not do: it asks, calls them
-and shows what they say.
+choices, the keys, fetching the visits, the weekly reminder, and the site
+run on this computer. It does nothing to AWS that the scripts beside it do
+not do: it asks, calls them and shows what they say.
 
 - **The choices are kept.** The name of the site, the machine and the hours
   are asked once and kept in `~/.portfolio-geo-aws`, a file of `NAME=value`
@@ -2388,6 +2394,12 @@ and shows what they say.
   down and brings the other up, keeping the fixed address. It says that the new one asks
   for another certificate, of the five a week. A machine that is up as the
   choices ask is left alone.
+- **The site here, before it goes there.** The twelfth choice runs the
+  server on this computer, from the code as it is in the folder of the
+  project (`go run ./cmd/geoserver -data data/geo -addr localhost:8080
+  -no-visits`), and opens the browser at it once it answers: a change is
+  seen before a machine is given it. Nothing of AWS is touched, no visit
+  is counted, and Ctrl+C comes back to the menu.
 - **Removing everything is one choice,** the fifth, for when the site is
   not needed any more. It asks for a word to be typed, deletes the stack,
   gives the fixed address back, and then looks over the region for anything
@@ -2408,7 +2420,7 @@ and shows what they say.
 
 How it was checked: by typing into it, with the same stand-ins as the
 scripts and a few more, for the system it runs on and for what installs a
-program: 358 checks. Of 103 deliberate mistakes, 94 made a check fail at
+program: 380 checks. Of 114 deliberate mistakes, 105 made a check fail at
 once. Five showed a situation with no check, which now has one. Four showed
 words the checks cannot tell from none: two were taken out, and two were
 left, a value emptied before it is read anew and a file made private as it

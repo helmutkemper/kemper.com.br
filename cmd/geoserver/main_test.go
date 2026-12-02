@@ -112,12 +112,14 @@ func TestPageAndPaths(t *testing.T) {
 	// ways to reach him: nothing about the map, which is one of the things
 	// the site has. The name of the tab and what a pasted link shows say the
 	// same.
+	// Where his profile is, as the profile itself says.
+	const profile = "https://www.linkedin.com/in/helmut-kemper-93a5441b"
 	opening, demos := strings.Index(home, `<div class="opening">`), strings.Index(home, `<section id="demonstracoes">`)
 	if opening < 0 || demos < opening {
 		t.Fatalf("the home page is not an opening and then the demonstrations: at %d, %d", opening, demos)
 	}
 	for _, part := range []string{"<h1>25 anos fazendo software rápido e barato de manter.</h1>",
-		"Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.", `href="#demonstracoes"`, `href="https://www.linkedin.com/in/helmut-kemper"`, `href="https://github.com/helmutkemper"`} {
+		"Sou desenvolvedor, hoje principalmente em Go. Procuro uma vaga de desenvolvimento em Go ou de gerência de software.", `href="#demonstracoes"`, `href="` + profile + `"`, `href="https://github.com/helmutkemper"`} {
 		if !strings.Contains(home[opening:demos], part) {
 			t.Errorf("the opening of the home page lacks %q", part)
 		}
@@ -173,20 +175,81 @@ func TestPageAndPaths(t *testing.T) {
 		t.Error("the home page has more than one headline, or still says what the opening now says in another way")
 	}
 	// After the demonstrations, the experience: the technologies by name, to
-	// be found at a glance, and where the history is. Nothing a visitor
-	// cannot check.
+	// be found at a glance, and then where the work was done, from the most
+	// recent, as the profile at LinkedIn tells it. Nothing a visitor cannot
+	// check there.
 	numbers := strings.Index(home, `<section id="numeros">`)
 	if numbers < end {
 		t.Fatalf("the experience is not between the demonstrations and the numbers: at %d, %d", end, numbers)
 	}
 	experience := home[end:numbers]
+	words, jobs := strings.Index(experience, `<ul class="stack">`), strings.Index(experience, `<ol class="jobs" reversed>`)
+	if words < 0 || jobs < words {
+		t.Fatalf("the experience is not the technologies and then the work: at %d, %d", words, jobs)
+	}
 	var stack []string
-	for _, item := range strings.Split(experience, "<li>")[1:] {
+	for _, item := range strings.Split(experience[words:jobs], "<li>")[1:] {
 		stack = append(stack, item[:strings.Index(item, "</li>")])
 	}
 	if strings.Join(stack, ", ") != "Go, C/C++, Microsserviços, Teste de caos, NATS, gRPC, Docker, ESP32" || !strings.Contains(experience, "<h2>Experiência</h2>") ||
-		!strings.Contains(experience, `O histórico de trabalho está no <a href="https://www.linkedin.com/in/helmut-kemper">LinkedIn</a>.`) {
+		!strings.Contains(experience, `<p class="lead">As tecnologias com que trabalho, e onde trabalhei.</p>`) {
 		t.Errorf("the experience: %q, in\n%s", stack, experience)
+	}
+	// Each place of work: when, what he was there, and where. In the order
+	// of the profile, which is that of time, backwards.
+	var worked []string
+	for _, item := range strings.Split(experience[jobs:], "<li>")[1:] {
+		part := func(open string) string {
+			at := strings.Index(item, open)
+			if at < 0 {
+				return "?"
+			}
+			return item[at+len(open) : at+len(open)+strings.Index(item[at+len(open):], "<")]
+		}
+		worked = append(worked, part(`<span class="when">`)+" | "+part(`<p class="role">`)+" | "+part(`<p class="where">`))
+	}
+	if want := []string{
+		"set. 2023 a mar. 2026 | Desenvolvedor Go | CI&amp;T, Florianópolis",
+		"out. 2020 a jul. 2022 | Especialista em Go | TradersClub",
+		"mar. 2020 a dez. 2020 | Especialista sênior em Go | Certsys Tecnologia da Informação, São Paulo",
+		"set. 2016 a fev. 2020 | Desenvolvedor sênior | Ahgora Sistemas, Florianópolis",
+		"out. 2015 a set. 2016 | Desenvolvedor sênior | Overalt Tecnologia, Recife",
+		"fev. 2014 a out. 2014 | Desenvolvedor PHP sênior | TOHTT Serviços de Tecnologia, Recife",
+		"out. 2012 a fev. 2014 | Desenvolvedor NoSQL | Mobic",
+		"fev. 2009 a set. 2009 | Desenvolvedor Flash AS3 | Educandus",
+		"dez. 2007 a jan. 2009 | Desenvolvedor PHP | Casullo Agência Digital",
+	}; strings.Join(worked, "\n") != strings.Join(want, "\n") {
+		t.Errorf("the places of work:\n%s\nwant:\n%s", strings.Join(worked, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Count(experience, "Líder técnico.") != 4 || !strings.Contains(experience, "fui promovido a especialista depois de mostrar como melhorar o desempenho dos servidores") ||
+		!strings.Contains(experience, "Era responsável por gerenciar a equipe") {
+		t.Error("the experience does not say where he led, or what the profile says of two of the places")
+	}
+	if !strings.Contains(experience, `Formação: Instituto Federal de Educação, Ciência e Tecnologia de Pernambuco (IFPE). Publicação: Telemetria Veicular em Tempo Real com Arduino. O mesmo histórico está no <a href="`+profile+`">LinkedIn</a>.`) {
+		t.Error("the experience does not end with the schooling, the publication and where the same history is")
+	}
+	// The profile is at the address the profile itself gives, in the three
+	// places that lead to it; and nothing of how to reach him otherwise,
+	// which is his to give.
+	if strings.Count(home, `href="`+profile+`"`) != 3 || strings.Count(home, "linkedin.com/in/") != 3 {
+		t.Errorf("the home page leads to the profile %d times, and to LinkedIn %d times; want 3 and 3", strings.Count(home, `href="`+profile+`"`), strings.Count(home, "linkedin.com/in/"))
+	}
+	for _, private := range []string{"@gmail", "mailto:", "tel:", "(Mobile)"} {
+		if strings.Contains(home, private) {
+			t.Errorf("the home page has %q, which the profile has and the site is not to have", private)
+		}
+	}
+	// Why the site holds only the South is said by the size of the machine,
+	// and by nothing of who pays for it or why.
+	why := home[strings.Index(home, `id="por-que-porto-alegre"`):]
+	why = why[:strings.Index(why, "</p>")]
+	if !strings.Contains(why, "O site guarda só o mapa do Sul do Brasil, que é bem menor que o do país inteiro: assim ele cabe numa máquina pequena e barata. O programa é o mesmo com o Brasil todo") {
+		t.Errorf("why only the South: %s", why)
+	}
+	for _, gone := range []string{"procuro emprego", "desempreg", "reduz o custo"} {
+		if strings.Contains(home, gone) {
+			t.Errorf("the home page still has %q", gone)
+		}
 	}
 	if !strings.Contains(home, `<a href="#experiencia">Experiência</a>`) {
 		t.Error("the links at the top do not lead to the experience")

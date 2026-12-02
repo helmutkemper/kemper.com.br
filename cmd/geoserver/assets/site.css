@@ -136,6 +136,18 @@ section > p { max-width: var(--measure); margin: 0.6rem 0; }
 .stack { list-style: none; margin: 1.1rem 0 1rem; padding: 0; display: flex; flex-wrap: wrap; gap: 0.45rem 1.7rem; }
 .stack li { font-weight: 650; font-stretch: 110%; font-size: 1.125rem; }
 
+/* Where the work was done, from the most recent: when on the left, in the
+   colour of what is beside the point; then what and where, and a few lines
+   of what was done there. A list in the order of time, with no numbers
+   shown: the dates say the order. */
+.jobs { list-style: none; margin: 1.6rem 0 1rem; padding: 0; max-width: 56rem; }
+.jobs li { display: grid; grid-template-columns: 11.5rem minmax(0, 1fr); gap: 0.2rem 2rem; align-items: baseline; padding: 1.05rem 0; border-top: 1px solid var(--mist); }
+.jobs li:last-child { border-bottom: 1px solid var(--mist); }
+.jobs .when { color: var(--soft); font-size: 0.95rem; font-variant-numeric: tabular-nums; }
+.jobs p { margin: 0.35rem 0 0; max-width: 60ch; color: var(--soft); }
+.jobs .role { margin: 0; color: var(--ink); font-weight: 650; font-stretch: 110%; font-size: 1.125rem; }
+.jobs .where { margin: 0.05rem 0 0; color: var(--ink); }
+
 /* What was measured, as a table: it is one. */
 .measured { border-collapse: collapse; margin: 1.3rem 0 0.8rem; width: 100%; max-width: 46rem; }
 .measured th, .measured td { text-align: left; padding: 0.6rem 0; border-top: 1px solid var(--mist); vertical-align: baseline; }
@@ -151,5 +163,6 @@ footer p { margin: 0.2rem 0; max-width: 68ch; }
 
 @media (max-width: 720px) {
   .demos li { grid-template-columns: 1fr; gap: 0.15rem; }
+  .jobs li { grid-template-columns: 1fr; gap: 0.1rem; }
   .measured th { padding-right: 1rem; }
 }
