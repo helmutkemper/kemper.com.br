@@ -161,7 +161,7 @@ func siteOf(t testing.TB, nodes []pbftest.Node, ways []pbftest.Way, relations []
 	t.Cleanup(func() { index.Close() })
 	router := route.Router{Stores: stores, Index: index}
 	mux := http.NewServeMux()
-	Register(mux, index, router, dir, Budget{}) // no limit: these tests ask as fast as they can
+	Register(mux, index, router, dir, Budget{}, nil) // no limit: these tests ask as fast as they can
 	return mux, router, dir
 }
 

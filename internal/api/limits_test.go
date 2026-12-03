@@ -15,7 +15,7 @@ func limitedTown(t *testing.T, budget Budget) http.Handler {
 	t.Helper()
 	_, router, dir := townIn(t)
 	mux := http.NewServeMux()
-	Register(mux, router.Index, router, dir, budget)
+	Register(mux, router.Index, router, dir, budget, nil)
 	return mux
 }
 
@@ -134,8 +134,8 @@ func TestLimit(t *testing.T) {
 			t.Errorf("%s counts %d requests and %d bytes received, want none", name, *asked.Requests, *asked.BytesReceived)
 		}
 	}
-	if _, sum := minutesOf(t, site); sum.requests != 8 || sum.client != 0 {
-		t.Errorf("the minutes count %d requests and %d refused, want the 8 that passed", sum.requests, sum.client)
+	if _, sum := dayOf(t, site); sum.requests != 8 || sum.client != 0 {
+		t.Errorf("the day counts %d requests and %d refused, want the 8 that passed", sum.requests, sum.client)
 	}
 
 	// The questions about the server are not taken out of the budget of the

@@ -491,11 +491,17 @@ func TestPageAndPaths(t *testing.T) {
 		!strings.HasPrefix(body, `{"meta":{},"data":[{"endpoint":{"method":"GET","path":"/v1/categories"},"since":"`) || !strings.Contains(body, `"requests":2,"clientErrors":1,`) {
 		t.Errorf("/v1/metrics/requests: status %d, %s", status, body)
 	}
-	// The same requests, by the minute they were answered in: at least one
-	// minute has some, and what asks about the server is not among them.
-	if status, body := get(t, site, "GET", "/v1/metrics/minutes"); status != http.StatusOK || !strings.HasPrefix(body, `{"meta":{},"data":[{"minute":"`) ||
-		!strings.Contains(body, `:00Z","requests":`) || !regexp.MustCompile(`"requests":[1-9]`).MatchString(body) || strings.Count(body, `"clientErrors":0,`) == strings.Count(body, `"clientErrors":`) {
-		t.Errorf("/v1/metrics/minutes: status %d, %s", status, body)
+	// The same requests, in the quarter of an hour of the last day they were
+	// answered in: at least one span has some, and what asks about the server
+	// is not among them. The address this had when it was an hour, minute by
+	// minute, is none now.
+	if status, body := get(t, site, "GET", "/v1/metrics/day"); status != http.StatusOK || !strings.HasPrefix(body, `{"meta":{},"data":[{"from":"`) ||
+		!regexp.MustCompile(`:(00|15|30|45):00Z","until":"[0-9T:-]+:(00|15|30|45):00Z","requests":`).MatchString(body) || !regexp.MustCompile(`"requests":[1-9]`).MatchString(body) ||
+		strings.Count(body, `"clientErrors":0,`) == strings.Count(body, `"clientErrors":`) {
+		t.Errorf("/v1/metrics/day: status %d, %s", status, body)
+	}
+	if status, body := get(t, site, "GET", "/v1/metrics/minutes"); status != http.StatusNotFound {
+		t.Errorf("/v1/metrics/minutes: status %d, want 404: %s", status, body)
 	}
 	if status, body := get(t, site, "GET", "/v1/metrics/storage"); status != http.StatusOK ||
 		!strings.HasPrefix(body, `{"meta":{},"data":[{"file":"nodes.coord","kind":"store","bytes":`) || !strings.Contains(body, `{"file":"near.streets","kind":"index","bytes":`) {
@@ -549,9 +555,9 @@ func TestObservabilityPage(t *testing.T) {
 			t.Errorf("the page loads something it should not: %s", loaded)
 		}
 	}
-	// The only things it asks are its six endpoints.
+	// The only things it asks are its seven endpoints.
 	asked := 0
-	for _, endpoint := range []string{"/v1/metrics/requests", "/v1/metrics/minutes", "/v1/metrics/storage", "/v1/metrics/volume", "/v1/metrics/process", "/v1/metrics/limits"} {
+	for _, endpoint := range []string{"/v1/metrics/requests", "/v1/metrics/day", "/v1/metrics/pages", "/v1/metrics/storage", "/v1/metrics/volume", "/v1/metrics/process", "/v1/metrics/limits"} {
 		if !strings.Contains(page, "'"+endpoint+"'") {
 			t.Errorf("the page does not ask %s", endpoint)
 		}
@@ -559,6 +565,90 @@ func TestObservabilityPage(t *testing.T) {
 	}
 	if strings.Count(page, "fetch(") != 1 || strings.Count(page, "/v1/") != asked {
 		t.Errorf("the page asks for more than its endpoints")
+	}
+	// Its charts are of the last day, a quarter of an hour at a time, and say
+	// that the page itself, left open, is not in them. They are read again
+	// every half minute, not every few seconds: a span is long, and whoever
+	// leaves the page open is not to be sent the whole day again and again.
+	for _, part := range []string{"<h2>As últimas 24 horas</h2>", "As consultas da API a cada 15 minutos das últimas 24 horas. Esta página aberta não entra na conta: os endpoints de métricas, que ela lê sem parar, ficam fora, senão ela mediria a si mesma.",
+		`<div class="day" id="day" tabindex="0" role="group" aria-label="Gráficos das últimas 24 horas. Com as setas para a esquerda e para a direita, um intervalo de 15 minutos de cada vez.">`,
+		`<span id="requests-title">Pedidos a cada 15 minutos</span>`, `<figcaption id="sent-title">Enviado a cada 15 minutos</figcaption>`, `<th scope="col">Intervalo</th>`, `<tbody id="spans"></tbody>`, `<pre id="raw-day"></pre>`,
+		`<a href="/v1/metrics/day">/v1/metrics/day</a>`, "Só as últimas 24 horas são guardadas, na memória: elas voltam a zero quando o servidor reinicia. Os gráficos são lidos de novo a cada meio minuto.",
+		"const storageEvery = 30000;", "setInterval(() => { if (awake()) { readDay(); readStorage(); } }, storageEvery);", "setInterval(() => { if (awake()) { readPages(); readLimits(); } }, limitsEvery);"} {
+		if !strings.Contains(page, part) {
+			t.Errorf("the page lacks %q", part)
+		}
+	}
+	for _, gone := range []string{"última hora", "Pedidos por minuto", "Enviado por minuto", "/v1/metrics/minutes", "raw-minutes", `id="hour"`, "um minuto de cada vez"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still has %q, of when its charts were of an hour", gone)
+		}
+	}
+	// Before the endpoints come the pages that were opened, which is how
+	// whoever is not a programmer thinks of a site: a table with a line for
+	// each, this page apart, and the robots apart.
+	opened, byEndpoint := strings.Index(page, "<h2>Páginas abertas</h2>"), strings.Index(page, "<h2>Por consulta</h2>")
+	if opened < 0 || opened > byEndpoint {
+		t.Fatalf("the pages that were opened do not come before the endpoints: at %d and %d", opened, byEndpoint)
+	}
+	for _, part := range []string{"Quantas vezes cada página do site foi aberta desde que o servidor subiu, e quando foi a última.", `<table class="opened">`,
+		`<th scope="col">Página</th>`, `<th scope="col">Aberturas</th>`, `<th scope="col">Última vez</th>`, `<tbody id="pages"></tbody>`, `<td id="pages-total"></td><td id="pages-last"></td>`,
+		`<p class="note" id="pages-own">Esta página fica fora da tabela e do total.</p>`, "Uma abertura é uma entrega da página pelo servidor: recarregar conta de novo, e o que a página pede sozinha depois de aberta não conta.",
+		`Os robôs que percorrem a internet e dizem que são robôs são contados à parte: <span id="pages-robots">…</span> até agora.`, "Só os totais são guardados, na memória: nada sobre quem abriu.",
+		`<a href="/v1/metrics/pages">/v1/metrics/pages</a>`, `<pre id="raw-pages"></pre>`, "const ownPage = '" + observabilityAddress + "';"} {
+		if strings.Count(page, part) != 1 {
+			t.Errorf("the page lacks %q, or has it more than once", part)
+		}
+	}
+	// Each page of the site has the name it has on the site: those of the
+	// panel are the titles the panel gives them, and the game its heading.
+	titles := regexp.MustCompile(`'(/painel/[a-z-]*/?)': \{ title: '([^']+)'`).FindAllStringSubmatch(string(panelPage), -1)
+	if len(titles) != len(panelPages) {
+		t.Fatalf("the panel names %d of its pages, of %d", len(titles), len(panelPages))
+	}
+	names := map[string]string{"/": "Página inicial"}
+	for _, title := range titles {
+		names[title[1]] = title[2]
+	}
+	heading := regexp.MustCompile(`<h1>([^<]+)</h1>`).FindStringSubmatch(string(gamePage))
+	if heading == nil {
+		t.Fatal("the game has no heading")
+	}
+	names[gameAddress] = heading[1]
+	for _, address := range append(append([]string{"/"}, panelPages...), gameAddress) {
+		if names[address] == "" || !strings.Contains(page, "  '"+address+"': '"+names[address]+"',\n") {
+			t.Errorf("the page does not call %s %q", address, names[address])
+		}
+	}
+	if strings.Count(page[strings.Index(page, "const pageNames = {"):strings.Index(page, "const ownPage")], "': '") != len(panelPages)+2 {
+		t.Errorf("the page names pages that the site does not have")
+	}
+	// What the page itself asks, every few seconds while it is open, is in
+	// a table of its own, folded, under that of the questions about the map,
+	// and in none of the totals: left open, the page changes no number that
+	// tells whether the site is being used.
+	questions, own := strings.Index(page, `<tbody id="rows" role="rowgroup"></tbody>`), strings.Index(page, `<tbody id="rows-own" role="rowgroup"></tbody>`)
+	if questions < byEndpoint || own < questions {
+		t.Fatalf("the table of what the page asks does not come after that of the questions about the map: at %d and %d", questions, own)
+	}
+	for _, part := range []string{"Uma linha para cada consulta ao mapa.", "O que esta página pede para se manter atualizada fica à parte, fora do total: deixá-la aberta não muda estes números.",
+		`<details class="same own">`, `<summary>O que esta página pede ao servidor, fora do total: <span id="own-count">…</span></summary>`, `<table class="answered own" role="table">`,
+		`<th scope="row" role="rowheader">Total desta página</th>`, `id="own-requests"`, `id="own-client"`, `id="own-server"`, `id="own-sent"`, `id="own-received"`,
+		"document.getElementById(own.has(name) ? 'rows-own' : 'rows').append(line);", "const into = own.has(item.endpoint.method + ' ' + item.endpoint.path) ? mine : sum;"} {
+		if strings.Count(page, part) != 1 {
+			t.Errorf("the page lacks %q, or has it more than once", part)
+		}
+	}
+	// The totals at the top and at the foot of the first table are written
+	// from the sum of the questions about the map alone.
+	for _, written := range []string{"put('foot-requests', number(sum.requests));", "put('total-requests', number(sum.requests));", "put('total-errors', number(sum.client + sum.server));",
+		"put('total-sent', bytes(sum.sent));", "put('total-received', bytes(sum.received));", "put('own-requests', number(mine.requests));"} {
+		if !strings.Contains(page, written) {
+			t.Errorf("the page does not have %q", written)
+		}
+	}
+	if strings.Count(page, "<details") != 2 || strings.Contains(page[own:], "<details open") || strings.Contains(page, "details open") {
+		t.Errorf("the page has %d folded parts, want 2, both folded until asked for", strings.Count(page, "<details"))
 	}
 	bare := request(site, "/observabilidade")
 	if bare.Code != http.StatusMovedPermanently || bare.Header().Get("Location") != "/observabilidade/" {

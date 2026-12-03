@@ -81,7 +81,8 @@ type service struct {
 	index    *nearby.Index
 	router   route.Router
 	requests *metrics.Requests // what each endpoint answered, counted as it answers
-	minutes  *metrics.Minutes  // what the questions about the map were answered, minute by minute
+	spans    *metrics.Spans    // what the questions about the map were answered, in each quarter of an hour of the last day
+	pages    *metrics.Pages    // how many times each page of the site was opened, counted by who serves the pages; may be nil
 	dataDir  string            // the folder the stores and the index are in
 
 	// How much one visitor may ask: about the map, and about the server
@@ -93,22 +94,27 @@ type service struct {
 // Register adds the endpoints to the routes of a server: one line each.
 // Every request is counted under its endpoint as it is answered, and
 // /v1/metrics/requests tells the totals. The requests that are not about
-// the server itself are also counted minute by minute, for
-// /v1/metrics/minutes. DataDir is the folder the stores and the index were
-// opened from: /v1/metrics/storage tells how much room its files take.
+// the server itself are also counted in the quarter of an hour they were
+// answered in, for /v1/metrics/day. DataDir is the folder the stores and
+// the index were opened from: /v1/metrics/storage tells how much room its
+// files take.
 //
 // Budget is how much one visitor may ask about the map. A request beyond it
 // is answered 429 before it reaches its endpoint, and is counted only by
 // /v1/metrics/limits. The questions about the server have a budget of their
 // own.
-func Register(mux *http.ServeMux, index *nearby.Index, router route.Router, dataDir string, budget Budget) {
-	s := service{index: index, router: router, requests: metrics.NewRequests(), minutes: metrics.NewMinutes(), dataDir: dataDir}
+//
+// Pages are the counters of the pages of the site, which are served, and
+// counted, by whoever calls this: /v1/metrics/pages tells them. With none,
+// that endpoint tells an empty list.
+func Register(mux *http.ServeMux, index *nearby.Index, router route.Router, dataDir string, budget Budget, pages *metrics.Pages) {
+	s := service{index: index, router: router, requests: metrics.NewRequests(), spans: metrics.NewSpans(), pages: pages, dataDir: dataDir}
 	if s.mapLimit = limit.New(budget.AtOnce, budget.PerMinute); s.mapLimit != nil {
 		s.aboutLimit = limit.New(aboutAtOnce, aboutPerMinute)
 	}
 	// endpoint adds a question about the map; about, one about the server.
 	endpoint := func(pattern string, answer http.HandlerFunc) {
-		mux.HandleFunc(pattern, limited(s.mapLimit, measured(s.requests.Endpoint(pattern), s.minutes, answer)))
+		mux.HandleFunc(pattern, limited(s.mapLimit, measured(s.requests.Endpoint(pattern), s.spans, answer)))
 	}
 	about := func(pattern string, answer http.HandlerFunc) {
 		mux.HandleFunc(pattern, limited(s.aboutLimit, measured(s.requests.Endpoint(pattern), nil, answer)))
@@ -127,7 +133,8 @@ func Register(mux *http.ServeMux, index *nearby.Index, router route.Router, data
 	endpoint("GET /v1/transit/connections", s.connections)
 	endpoint("GET /v1/dataset", s.dataset)
 	about("GET /v1/metrics/requests", s.requestMetrics)
-	about("GET /v1/metrics/minutes", s.perMinute)
+	about("GET /v1/metrics/day", s.day)
+	about("GET /v1/metrics/pages", s.pagesOpened)
 	about("GET /v1/metrics/storage", s.storage)
 	about("GET /v1/metrics/volume", s.volume)
 	about("GET /v1/metrics/process", s.process)

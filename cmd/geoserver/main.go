@@ -64,6 +64,7 @@ import (
 	"portfolio/internal/geo/route"
 	"portfolio/internal/geo/setup"
 	"portfolio/internal/limit"
+	"portfolio/internal/metrics"
 	"portfolio/internal/visits"
 )
 
@@ -104,9 +105,9 @@ var panelPages = []string{
 	"/painel/onibus/",
 }
 
-// observabilityAddress is where the page that shows what the endpoints
-// answered is served. It asks one endpoint, /v1/metrics/requests, and draws
-// no map.
+// observabilityAddress is where the page that shows what the server did is
+// served: the pages it opened and what the endpoints answered. It asks the
+// endpoints under /v1/metrics, and draws no map.
 const observabilityAddress = "/observabilidade/"
 
 // gameAddress is where the page of the driving game is served: a road
@@ -482,15 +483,31 @@ func assetFiles(bundled fs.FS) http.HandlerFunc {
 // Seen counts the visits to the pages, when it is given: one for each page
 // that is sent, and nothing for what a page asks for by itself. With a key,
 // what was counted is told at visitsAddress to who sends it.
+//
+// Apart from that, and always, each page counts how many times it was
+// opened, in memory, with nothing of who opened it: /v1/metrics/pages tells
+// those counts to anybody, and the page of what was answered shows them.
 func handler(dataDir string, index *nearby.Index, router route.Router, mapTiles *tiles, online string, budget api.Budget, seen *visits.Counter, key string) http.Handler {
 	mux := http.NewServeMux()
-	html := func(page []byte) http.HandlerFunc {
+	// The pages are told in the order they are named here, which is the
+	// order of the site: the home page, the panel, the game, and last the
+	// page that shows the counts.
+	opened := metrics.NewPages()
+	html := func(address string, page []byte) http.HandlerFunc {
+		counted := opened.Page(address)
 		return func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("Cache-Control", "no-store")
 			w.Write(page)
-			if seen != nil && r.Method == http.MethodGet {
-				seen.Page(limit.Visitor(r.RemoteAddr), visits.Robot(r.UserAgent()), visits.Mark(r.URL.Query().Get("de")), time.Now())
+			// A page is opened when it is asked for with GET: HEAD asks
+			// only whether it is there.
+			if r.Method != http.MethodGet {
+				return
+			}
+			now, robot := time.Now(), visits.Robot(r.UserAgent())
+			counted.Open(now, robot)
+			if seen != nil {
+				seen.Page(limit.Visitor(r.RemoteAddr), robot, visits.Mark(r.URL.Query().Get("de")), now)
 			}
 		}
 	}
@@ -514,7 +531,7 @@ func handler(dataDir string, index *nearby.Index, router route.Router, mapTiles 
 			w.Write(counted.Bytes())
 		})
 	}
-	mux.HandleFunc("GET /{$}", html(homePage))
+	mux.HandleFunc("GET /{$}", html("/", homePage))
 
 	// The panel is told where the style of the map is: here, when there is a
 	// file of tiles to go with it, or at a public server.
@@ -533,25 +550,27 @@ func handler(dataDir string, index *nearby.Index, router route.Router, mapTiles 
 		return []byte(strings.Replace(strings.Replace(string(page), styleMark, style, 1), onlineMark, string(asText), 1))
 	}
 	// One file is every page of the panel: it shows what its address says.
-	panel := html(withMap(panelPage))
+	// Each address is a page of its own to whoever opens it, and is counted
+	// as one.
+	panel := withMap(panelPage)
 	for _, address := range panelPages {
-		mux.HandleFunc("GET "+address+"{$}", panel)
+		mux.HandleFunc("GET "+address+"{$}", html(address, panel))
 		mux.Handle("GET "+strings.TrimSuffix(address, "/"), http.RedirectHandler(address, http.StatusMovedPermanently))
 	}
 
 	// The driving game, which draws the map in a corner, at its address,
 	// with or without the last slash.
-	mux.HandleFunc("GET "+gameAddress+"{$}", html(withMap(gamePage)))
+	mux.HandleFunc("GET "+gameAddress+"{$}", html(gameAddress, withMap(gamePage)))
 	mux.Handle("GET "+strings.TrimSuffix(gameAddress, "/"), http.RedirectHandler(gameAddress, http.StatusMovedPermanently))
 
 	// What the endpoints answered, at an address of its own, with or without
 	// the last slash.
-	mux.HandleFunc("GET "+observabilityAddress+"{$}", html(observabilityPage))
+	mux.HandleFunc("GET "+observabilityAddress+"{$}", html(observabilityAddress, observabilityPage))
 	mux.Handle("GET "+strings.TrimSuffix(observabilityAddress, "/"), http.RedirectHandler(observabilityAddress, http.StatusMovedPermanently))
 
 	// The questions about the map, one endpoint each, in the form the note
 	// of package api describes. The pages ask them; so can anything else.
-	api.Register(mux, index, router, dataDir, budget)
+	api.Register(mux, index, router, dataDir, budget, opened)
 
 	// The stylesheet, the typeface, the map library, its fonts and icons,
 	// straight out of the program.

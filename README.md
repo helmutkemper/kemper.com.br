@@ -388,7 +388,7 @@ goes the short way around the Earth.
 | `/v1/buildings/nearby` | `near.buildings`, cells under the circle | the centre in the record | `ways.geom` and `ways.tags` of the buildings of the page |
 | `/v1/streets/search` | `near.streets`, cells under the box | the `name` in `ways.tags`, then the shape in `ways.geom` | `ways.geom` of the streets of the page |
 | `/v1/transit/lines/path` | none: the line is asked for by its id | | `relations.members`, then `ways.geom` of each member way |
-| `/v1/corridors`, `/v1/categories`, `/v1/dataset`, `/v1/metrics/requests`, `/v1/metrics/minutes` | none | | nothing: geometry, a list in the program, numbers of the meta files, and counters in memory |
+| `/v1/corridors`, `/v1/categories`, `/v1/dataset`, `/v1/metrics/requests`, `/v1/metrics/day`, `/v1/metrics/pages` | none | | nothing: geometry, a list in the program, numbers of the meta files, and counters in memory |
 | `/v1/metrics/storage` | none | | nothing: the system is asked for the list of the data folder and the size of each file, and no file is opened |
 | `/v1/metrics/volume`, `/v1/metrics/process` | none | | nothing: the system is asked about the volume the data folder is on, and the Go runtime about its memory |
 | `/v1/metrics/limits` | none | | nothing: two numbers the server was started with and a counter in memory |
@@ -770,7 +770,8 @@ nothing else; a page that needs two things asks twice.
 | `GET /v1/transit/connections` | What bus lines link these two points with no change of bus? |
 | `GET /v1/dataset` | What data is this server answering from? |
 | `GET /v1/metrics/requests` | What did each endpoint answer since the server started? |
-| `GET /v1/metrics/minutes` | What was answered in each of the last sixty minutes? |
+| `GET /v1/metrics/day` | What was answered in each quarter of an hour of the last day? |
+| `GET /v1/metrics/pages` | How many times was each page of the site opened since the server started, and when last? |
 | `GET /v1/metrics/storage` | How much room does the data take on the disk, file by file? |
 | `GET /v1/metrics/volume` | How large is the volume the data is on, and how much of it is free? |
 | `GET /v1/metrics/process` | What does the server hold of the machine right now? |
@@ -993,54 +994,102 @@ each class, so they are right to within an eighth of their value. The
 longest time is kept as it was. Only totals are kept: nothing says who asked
 or what was asked. They are in memory and start again with the program.
 
-`GET /v1/metrics/minutes` takes nothing and gives one item for each minute
-of the clock, the oldest first: from the minute the server started in, or
-from 59 minutes ago when it has been up for longer, to the minute going on,
-which has what came so far. An item says the `minute`, as the instant it
-began, and then the same eight measures an endpoint has in
-`/v1/metrics/requests`, of that minute alone. A minute in which nothing was
-asked is there, with zeros.
+`GET /v1/metrics/day` takes nothing and gives one item for each quarter of
+an hour of the clock, the oldest first: from the span the server started in
+to the span going on, which has what came so far, and on a server up for
+more than a day the last 96 of them, which are 24 hours. An item says
+`from` and `until`, the instants the span began and ends, and then the same
+eight measures an endpoint has in `/v1/metrics/requests`, of that span
+alone. A span in which nothing was asked is there, with zeros.
 
 ```json
-{"minute": "2026-11-18T20:33:00Z", "requests": 7, "clientErrors": 2, "serverErrors": 0,
- "medianMicroseconds": 78, "p95Microseconds": 2701, "maxMicroseconds": 2701,
+{"from": "2026-12-02T21:30:00Z", "until": "2026-12-02T21:45:00Z", "requests": 7, "clientErrors": 2,
+ "serverErrors": 0, "medianMicroseconds": 86, "p95Microseconds": 1769, "maxMicroseconds": 1791,
  "bytesSent": 5319, "bytesReceived": 49}
 ```
 
-A request is of the minute it was answered in. All the endpoints are counted
+A request is of the span it was answered in. All the endpoints are counted
 together, and with them the requests under `/v1` that were for no endpoint.
 The endpoints under `/v1/metrics` are left out, this one included: the page
-that shows these numbers reads them every few seconds, and would fill every
-minute with itself.
+that shows these numbers reads them without stopping, and left open it
+would fill the whole day with itself.
 
-The minutes are kept as sixty sets of the counters an endpoint has, one for
-each minute of the hour: 105 KB, whatever the traffic. A request adds to
-the set of its minute, without a lock, which costs it 16 ns
-(`BenchmarkMinutesRecord`). Nothing runs on the clock: the first request of
-a minute finds that its place still holds the same minute of the hour
-before, takes a lock, empties it and goes on; the requests that arrive
-while it does wait for that lock and find the place ready. A minute nobody
-asked anything in costs nothing; its place keeps what it held, marked with
-the minute that was, and whoever reads the minutes tells such a place as a
-minute with no request. A reading that finds a place being emptied under it
-tells that minute, an hour old by then, as empty.
+This was an hour, minute by minute, at `/v1/metrics/minutes`, until what it
+was wanted for turned out to be the day: who came, and when. That address
+is no endpoint now.
+
+The day is kept as 96 sets of the counters an endpoint has, one for each
+quarter of an hour: 168 KB, whatever the traffic. A request adds to the set
+of its span, without a lock, which costs it 12 ns (`BenchmarkSpansRecord`).
+Nothing runs on the clock: the first request of a span finds that its place
+still holds the same quarter of an hour of the day before, takes a lock,
+empties it and goes on; the requests that arrive while it does wait for
+that lock and find the place ready. A span nobody asked anything in costs
+nothing; its place keeps what it held, marked with the span that was, and
+whoever reads the day tells such a place as a span with no request. A
+reading that finds a place being emptied under it tells that span, a day
+old by then, as empty. The spans begin at the quarters of an hour of UTC,
+which are quarters of an hour on the clock of every time zone in use.
 
 How this was checked. The tests count by a clock they set: more than three
-hours of minutes, a silence longer than an hour, a place used again, and
-forty requests made to wait, all at once, for the place of their minute.
-Against a running server, 3,900 requests from 24 goroutines were started
-four seconds before a minute ended: 2,103 were counted in that minute and
-1,797 in the next, and the two added up, to the unit, to the requests, the
-errors and the bytes sent and received that the client had counted. Of 20
-deliberate mistakes put into this code, 17 made a test fail at once and two
-got a test that does; the last one, a check that is made twice, changes no
-answer. The charts were driven in headless Chrome over an hour made up for
-the purpose, so that every bar, line, scale and reading could be compared
-with numbers that were known: 42 checks, at the width of a desk and of a
-phone, with the pointer, the keys and a finger, on a full hour, on a server
-eight minutes old and on an hour of silence. Of 8 mistakes put into the
-script that draws them, 7 were caught at once, and the eighth after the
-check of the pointer was made to look at both sides of a minute.
+days of spans, a silence longer than a day, a place used again, forty
+requests made to wait, all at once, for the place of their span, and six
+thousand readings of the day, each made to meet the first request of a span
+on another processor, to see that the oldest span is told whole or not at
+all. Against a running server, 6,000 requests from 24 goroutines were
+started four seconds before a quarter of an hour ended: 3,543 were counted
+in that span and 2,457 in the next, and the two added up, to the unit, to
+the requests, the errors and the bytes sent and received that the client
+had counted. Of 27 deliberate mistakes put into this code, 23 made a test
+fail at once and three got a test that does; the last one, a check that is
+made twice, changes no answer. The charts were driven in headless Chrome
+over a day made up for the purpose, so that every bar, line, scale and
+reading could be compared with numbers that were known: 45 checks, at the
+width of a desk and of a phone, with the pointer, the keys and a finger, on
+a full day, on a server two hours old, on a day of silence and on a server
+whose spans are of half an hour, which the page has to follow. Of 25
+mistakes put into the script that draws them, 24 were caught at once, and
+the last after the bars of what was sent had their height checked as those
+of the requests have.
+
+`GET /v1/metrics/pages` takes nothing and gives one item for each page of
+the site, in the order of the site: the home page, the pages of the panel,
+the game, and last the page that shows these counts. An item says the
+`page`, by its address, `since` when it is counted, how many times it was
+`opened`, when it was `lastOpened`, to the second, and how many times it was
+`openedByRobots`.
+
+```json
+{"page": "/painel/rota/", "since": "2026-12-02T22:54:24Z", "opened": 2,
+ "lastOpened": "2026-12-02T22:54:31Z", "openedByRobots": 0}
+```
+
+A page is opened each time the server sends it to a `GET`: nobody is told
+apart, so the reader who loads it twice opened it twice, and so did whoever
+looks after the site. What a page asks for by itself after that is no
+opening, nor is asking whether a page is there (`HEAD`), nor an address
+that only leads to one. The programs that fetch pages by themselves, and
+say so in the name they send, are counted beside, by the rule package
+`visits` has for them; one that says it is a browser is counted as one.
+A page nobody opened has no `lastOpened` at all.
+
+This is not the file of the visits, which tells days, marks and visitors to
+who has its key and is turned off with `-no-visits`. These are two counts
+and a moment for each page, in memory, 40 bytes a page, told to anybody,
+kept with or without that file, and back at zero when the program starts.
+Counting an opening costs under 10 ns (`BenchmarkPageOpen`).
+
+How this was checked. The tests open pages at moments they choose, by
+people and by programs, in order and out of it, from sixteen goroutines at
+once, and twenty thousand times read a page while it is opened for the
+first time, to see that it is never told as opened with no moment, nor
+with a moment and not opened. The server is then asked for its pages as a
+browser, as a crawler, as a command and as a program with no name, with
+`GET`, `HEAD` and `POST`, at the addresses of the pages and at those that
+lead to them. Of 27 deliberate mistakes put into this code, all made a
+test fail; the first run of them never ended, because one mistake left
+that reading waiting for an opening that was counted elsewhere, and the
+test now ends when the opening does.
 
 `GET /v1/metrics/storage` takes nothing and gives one item for each file of
 the data folder that the server knows by its name: `file`, the name; `kind`,
@@ -1108,7 +1157,7 @@ Retry-After: 1
 never too early. The body has the form of every other answer, so a client
 reads it with the structure it already has. Nothing of the request is read,
 and it is counted in neither `/v1/metrics/requests` nor
-`/v1/metrics/minutes`, which tell what the endpoints answered: only
+`/v1/metrics/day`, which tell what the endpoints answered: only
 `/v1/metrics/limits` counts it. Turning a request away costs a look in a
 table, 76 ns on the machine this was written on.
 
@@ -1160,8 +1209,8 @@ what is written (`measured`, in package `api`); the request reaches the
 endpoint as it came. On the endpoint that answers fastest, the list of
 categories, which takes 3.1 µs on a cloud machine, the counting adds 0.16 µs
 (the mean of ten runs of `BenchmarkMeasured`) and one allocation of 48 bytes
-to the sixteen the answer already makes. Counting it in its minute as well
-adds 16 ns more and no allocation.
+to the sixteen the answer already makes. Counting it in its quarter of an
+hour of the day as well adds 12 ns more and no allocation.
 
 The answers are not compressed yet, and nothing limits how often a client may
 ask. The two endpoints from before this form, `/api/answer` and `/api/facts`,
@@ -1278,12 +1327,39 @@ whatever says where it is under `at`, a line on the map for a list of pairs
 of numbers, an edge for a list of such lists, and the same rows again for a
 list of things inside a thing (the streets of a route).
 
-The page at `/observabilidade/` (`cmd/geoserver/observability.html`) shows
+The page at `/observabilidade/` (`cmd/geoserver/observability.html`) begins
+with the pages that were opened, from `/v1/metrics/pages`, asked again every
+five seconds: a line for each page of the site, by the name it has there
+and leading to it, with how many times it was opened and when last, as
+"hoje", "ontem" or a date, and the total. That is first because it is how
+whoever is not a programmer thinks of a site: by its pages, not by its
+endpoints. The page itself is not a line of that table, nor in its total:
+whoever looks after the site leaves it open, and it says apart how many
+times it was opened. What the robots fetched is one more figure, apart
+too. The lines are made again only when what they say changed, for a link
+under the pointer not to be taken away at every reading. In headless
+Chrome, on a server just started, pages were opened as a person's browser
+and as three programs, and asked for in the ways that are no opening, and
+the table compared with what was done; then the answer was made up, with
+pages opened the day before and the week before and one the page has no
+name for. Of 21 deliberate mistakes put into the script that shows the
+table, 20 made a check fail at once, and one stopped the suite instead,
+which now says it as a check that failed.
+
+Then it shows
 what `/v1/metrics/requests` answers and asks again every two seconds, while
 it is in sight and not paused: the totals at the top, then a table with a
-row for each endpoint (requests, those refused, those the server failed,
-the median, the 95th percentile and the longest time in milliseconds, and
-the bytes sent and received), then the request and the text that came back.
+row for each question about the map. What the page itself asks, a request
+or two every second while it is open, is in a second table under that one,
+folded until asked for, with a total of its own, and in none of the totals
+of the site: left open for a day, the page changes no number that tells
+whether the site is being used. Of 10 deliberate mistakes put into the
+script that keeps the two apart, 9 made a check fail in headless Chrome at
+once, and the tenth after the answer made up for the check was given a
+request of the page that was refused. Each row is of one endpoint (requests,
+those refused, those the server failed, the median, the 95th percentile and
+the longest time in milliseconds, and the bytes sent and received); then
+come the request and the text that came back.
 Where the window is too narrow for the table, each endpoint is a block with
 its figures under its name, each figure with the name of its column. When
 the server does not answer the page says so and keeps the numbers of the
@@ -1299,29 +1375,41 @@ asked every five seconds: how much one visitor may ask of the map and of the
 server, how many requests each limit turned away, and since when; or the
 sentence that the server was started with none.
 
-Between the table and the disk comes the last hour, from
-`/v1/metrics/minutes`, asked every five seconds: three small charts over the
-same sixty minutes, drawn by the page itself as SVG, with no library. The
-requests of each minute are a bar, with the part that ended in error as its
-lower part, in red; the median and the 95th percentile of the times are two
-lines, broken where a minute had no request; the bytes sent are bars again.
-They are three charts and not one because each measure has a scale of its
-own, and two scales on one chart invent a relation between them. Each scale
-is ruled at round values and written in the unit that suits its largest
-value. The minute going on is paler, and on a server up for less than an
-hour the minutes before it started are shaded. The pointer, a finger, or
-the arrow keys with the charts in focus put a mark on the same minute of
-the three charts and tell that minute beside it, every value. The same
-numbers are under the charts as a table, folded until asked for, for
-whoever cannot use a chart. The two colours that tell series apart, and the
-red beside them, were checked with a tool for people who see colours
-differently and against the background of the page; the teal of the site
-itself failed one of those checks by a little, so the charts use one a
-shade more vivid.
+Between the table and the disk come the last 24 hours, from
+`/v1/metrics/day`: three small charts over the same 96 quarters of an hour,
+drawn by the page itself as SVG, with no library. The requests of each span
+are a bar, with the part that ended in error as its lower part, in red; the
+median and the 95th percentile of the times are two lines, broken where a
+span had no request; the bytes sent are bars again. They are three charts
+and not one because each measure has a scale of its own, and two scales on
+one chart invent a relation between them. Each scale is ruled at round
+values and written in the unit that suits its largest value. Under the
+charts the times are of whole hours, three apart, or six on a phone, on the
+clock of whoever reads, and a dashed line stands where midnight was. The
+span going on is paler, and on a server up for less than a day the spans
+before it started are shaded. The pointer, a finger, or the arrow keys with
+the charts in focus put a mark on the same span of the three charts and
+tell that span beside it: when it began and ended, with "ontem" before
+those of the day before, and every value. The same numbers are under the
+charts as a table, folded until asked for, for whoever cannot use a chart.
+How long a span is, the page takes from the answer. The two colours that
+tell series apart, and the red beside them, were checked with a tool for
+people who see colours differently and against the background of the page;
+the teal of the site itself failed one of those checks by a little, so the
+charts use one a shade more vivid.
+
+The day is asked for when the page opens, every half minute after that, and
+at once when the page comes back into sight: a span is a quarter of an
+hour, and the answer is the whole day, 21 kB of it, which a page left open
+is not to be sent every few seconds. The page itself is not in the charts,
+however long it stays open, since what it asks is under `/v1/metrics`;
+above them it is told apart, in the table of what the page itself asks.
 
 The page has no map and shares nothing with the
-panel but the stylesheet. The pages themselves, the files under `/assets/` and the tiles
-of the map are not counted: only the endpoints under `/v1`.
+panel but the stylesheet. Of the pages only the openings are counted, not
+how long they took nor what they weigh, and the files under `/assets/` and
+the tiles of the map are not counted at all: those measures are of the
+endpoints under `/v1`.
 
 ### Over HTTPS
 
@@ -2873,12 +2961,15 @@ before the first way is read.
   data goes unnoticed.
 - **What was answered is counted since the program started, and only under
   `/v1`.** The counters of `/v1/metrics/requests` are in memory: a restart
-  takes them back to zero. The history is the last hour, minute by minute,
-  also in memory and also gone with a restart; it is of all the endpoints
-  together, not of each, and leaves out the endpoints under `/v1/metrics`.
-  A request is of the minute it was answered in by the clock of the machine:
-  a clock that is set back counts into minutes already told. The pages,
-  the files of the site and the tiles of the map are not counted. The median
+  takes them back to zero. The history is the last day, a quarter of an hour
+  at a time, also in memory and also gone with a restart, and a machine
+  that is swapped for a new version of the site is a restart; it is of all
+  the endpoints together, not of each, and leaves out the endpoints under
+  `/v1/metrics`. A request is of the span it was answered in by the clock of
+  the machine: a clock that is set back counts into spans already told. Of
+  the pages only how many times each was opened is counted, by anybody and
+  with the site's owner among them; the files of the site and the tiles of
+  the map are not counted. The median
   and the 95th percentile come from classes of times and may be off by an
   eighth of their value; the sizes are of the bodies, without the headers.
 - **The room on the disk is that of the data folder.** `/v1/metrics/storage`
@@ -2956,7 +3047,7 @@ cmd/geosetup              from nothing to a folder geoserver can serve: download
 cmd/geoserver             the site: the home page, the panel of the API, the page of what was answered, the driving game, and what the map is drawn from
 cmd/geotiles              fetches the map of a region for the page, so that it needs no internet
 internal/api              the endpoints under /v1 and the form all their answers have
-internal/metrics          what each endpoint answered, counted in memory (requests, errors, times, bytes), and the same for each of the last sixty minutes; what the program holds; the room of a volume
+internal/metrics          what each endpoint answered, counted in memory (requests, errors, times, bytes), and the same for each quarter of an hour of the last day; how many times each page was opened, and when last; what the program holds; the room of a volume
 internal/limit            how much each visitor may ask: a budget for each address, in a table with a top
 internal/visits           who came to the pages: pages and visitors for each day and mark, in a file, with no address kept
 internal/geo/pbf          streaming .osm.pbf decoder (nodes, ways and relations)

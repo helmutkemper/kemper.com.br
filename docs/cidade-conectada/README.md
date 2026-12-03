@@ -13,8 +13,9 @@ abaixo.
   ruas por onde um carro pode andar em volta de um ponto, as construções em
   volta de um ponto, paradas e linhas de ônibus perto de um ponto, o trajeto de uma linha,
   linhas que ligam dois pontos, os dados que o servidor tem, o que cada
-  endpoint respondeu desde que o servidor subiu, o que foi respondido em
-  cada minuto da última hora, o espaço que os dados
+  endpoint respondeu desde que o servidor subiu, o que foi respondido a
+  cada 15 minutos das últimas 24 horas, quantas vezes cada página do site
+  foi aberta, o espaço que os dados
   ocupam no disco, o espaço livre nesse disco, o que o programa ocupa da
   máquina, e o limite de uso com os pedidos que ele barrou. A lista está no 06.
 - Limite de uso por visitante no que é perguntado em `/v1`: tantos pedidos de
@@ -31,10 +32,12 @@ abaixo.
   construções, `/painel/construcoes/`, feita para o jogo também, está na
   lista, logo acima dele. Em
   `/painel/`, sem link, ficam os nove primeiros endpoints juntos.
-- Uma página de observabilidade, em `/observabilidade/`: quantos pedidos cada
+- Uma página de observabilidade, em `/observabilidade/`: quantas vezes cada
+  página do site foi aberta e quando foi a última; quantos pedidos cada
   endpoint recebeu, quantos deram erro, o tempo (mediana, 95% e o mais
   lento) e os bytes enviados e recebidos, lidos de `/v1/metrics/requests` a
-  cada dois segundos; três gráficos da última hora, minuto a minuto
+  cada dois segundos, com o que a própria página pede numa tabela à parte,
+  fora dos totais, para que deixá-la aberta não mude os números; três gráficos das últimas 24 horas, a cada 15 minutos
   (pedidos, tempo de resposta e bytes enviados); o tamanho de cada arquivo
   da pasta de dados e o espaço livre no disco; e a memória do programa.
 - O servidor se instala sozinho: sobe, já responde, e se a pasta de dados

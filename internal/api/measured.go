@@ -13,10 +13,11 @@ import (
 // connection, and the bytes of the two bodies. The request is passed on as
 // it came; the answer is the same answer. Nothing of either is kept.
 //
-// With minutes given, the request is also counted in the minute it ended
-// in. It is not given for the endpoints that tell these very counts: a page
-// that reads them every two seconds would fill every minute with itself.
-func measured(endpoint *metrics.Endpoint, minutes *metrics.Minutes, next http.HandlerFunc) http.HandlerFunc {
+// With spans given, the request is also counted in the span of the day it
+// ended in. They are not given for the endpoints that tell these very
+// counts: a page that reads them every two seconds would fill the whole day
+// with itself.
+func measured(endpoint *metrics.Endpoint, spans *metrics.Spans, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		answer := &countedAnswer{ResponseWriter: w, status: http.StatusOK}
@@ -28,8 +29,8 @@ func measured(endpoint *metrics.Endpoint, minutes *metrics.Minutes, next http.Ha
 			sent = 0 // the body of an answer to HEAD is written and does not go out
 		}
 		endpoint.Record(answer.status, took, sent, answer.received)
-		if minutes != nil {
-			minutes.Record(started.Add(took), answer.status, took, sent, answer.received)
+		if spans != nil {
+			spans.Record(started.Add(took), answer.status, took, sent, answer.received)
 		}
 	}
 }

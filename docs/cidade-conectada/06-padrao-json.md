@@ -93,7 +93,8 @@ mesmo jeito:
 | `GET /v1/transit/connections` | Que linhas ligam estes dois pontos, sem trocar de ônibus? |
 | `GET /v1/dataset` | De que dados este servidor responde? |
 | `GET /v1/metrics/requests` | O que cada endpoint respondeu desde que o servidor subiu? |
-| `GET /v1/metrics/minutes` | O que foi respondido em cada um dos últimos sessenta minutos? |
+| `GET /v1/metrics/day` | O que foi respondido a cada 15 minutos das últimas 24 horas? |
+| `GET /v1/metrics/pages` | Quantas vezes cada página do site foi aberta desde que o servidor subiu, e quando foi a última? |
 | `GET /v1/metrics/storage` | Quanto espaço os dados ocupam no disco, arquivo por arquivo? |
 | `GET /v1/metrics/volume` | Qual o tamanho do disco onde os dados estão, e quanto dele está livre? |
 | `GET /v1/metrics/process` | O que o servidor ocupa da máquina agora? |
@@ -294,29 +295,62 @@ igual a `/v1/`, para os pedidos a endereços que não existem.
 A página `/observabilidade/` mostra essa resposta em uma tabela e pergunta de
 novo a cada dois segundos.
 
-## Minuto a minuto
+## As últimas 24 horas
 
-`GET /v1/metrics/minutes`, sem parâmetros. Um item por minuto do relógio, do
-mais antigo para o mais novo:
+`GET /v1/metrics/day`, sem parâmetros. Um item para cada intervalo de 15
+minutos do relógio, do mais antigo para o mais novo:
 
 ```json
-{"minute": "2026-11-18T20:33:00Z", "requests": 7, "clientErrors": 2, "serverErrors": 0,
- "medianMicroseconds": 78, "p95Microseconds": 2701, "maxMicroseconds": 2701,
+{"from": "2026-12-02T21:30:00Z", "until": "2026-12-02T21:45:00Z", "requests": 7, "clientErrors": 2,
+ "serverErrors": 0, "medianMicroseconds": 86, "p95Microseconds": 1769, "maxMicroseconds": 1791,
  "bytesSent": 5319, "bytesReceived": 49}
 ```
 
-- `minute`: o instante em que o minuto começou.
+- `from` e `until`: os instantes em que o intervalo começou e em que termina,
+  15 minutos depois. Os intervalos começam nos minutos 00, 15, 30 e 45.
 - As outras oito chaves são as medidas de `/v1/metrics/requests`, só daquele
-  minuto.
-- A lista vai do minuto em que o servidor subiu, ou de 59 minutos atrás se
-  ele está no ar há mais tempo, até o minuto em curso, que tem o que chegou
-  até agora. O minuto sem pedido vem na lista, com zeros.
-- O pedido conta no minuto em que foi respondido.
+  intervalo.
+- A lista vai do intervalo em que o servidor subiu até o intervalo em curso,
+  que tem o que chegou até agora; num servidor no ar há mais de um dia, são
+  os últimos 96 intervalos, que somam 24 horas. O intervalo sem pedido vem
+  na lista, com zeros.
+- O pedido conta no intervalo em que foi respondido.
 - Todos os endpoints entram juntos, e com eles os pedidos a endereços que não
   existem em `/v1`. Os de `/v1/metrics` ficam de fora, este inclusive: a
-  página que mostra esses números os lê a cada poucos segundos e encheria
-  todos os minutos com ela mesma.
-- Só a última hora é guardada, na memória: 105 KB, com qualquer tráfego.
+  página que mostra esses números os lê sem parar e, deixada aberta,
+  encheria o dia inteiro com ela mesma.
+- Só as últimas 24 horas são guardadas, na memória: 168 KB, com qualquer
+  tráfego. Elas voltam a zero quando o servidor reinicia.
+- O endereço antigo, `/v1/metrics/minutes`, que dava a última hora minuto a
+  minuto, não existe mais.
+
+## As páginas abertas
+
+`GET /v1/metrics/pages`, sem parâmetros. Um item para cada página do site,
+na ordem do site: a página inicial, as páginas do painel, o jogo e, por
+último, a página de observabilidade.
+
+```json
+{"page": "/painel/rota/", "since": "2026-12-02T22:54:24Z", "opened": 2,
+ "lastOpened": "2026-12-02T22:54:31Z", "openedByRobots": 0}
+```
+
+- `page`: o endereço da página no site.
+- `since`: desde quando a contagem vale, que é quando o servidor subiu.
+- `opened`: quantas vezes a página foi aberta.
+- `lastOpened`: quando foi a última vez, com precisão de um segundo. A
+  página que ninguém abriu não tem essa chave.
+- `openedByRobots`: quantas vezes foi buscada por programas que percorrem a
+  internet e se identificam no nome que mandam. Eles são contados à parte.
+- Uma abertura é uma entrega da página a um `GET`. Recarregar conta de novo,
+  e as visitas de quem cuida do site contam como as de qualquer pessoa. O
+  que a página pede sozinha depois de aberta não conta, nem o `HEAD`, nem o
+  endereço sem a barra final, que só leva à página.
+- Só os totais são guardados, na memória: nada sobre quem abriu. Eles voltam
+  a zero quando o servidor reinicia.
+- Não é o arquivo de visitas (`visits.csv`), que guarda os dias, as marcas e
+  os visitantes e só é mostrado a quem tem a chave. Estes números são
+  públicos e são contados mesmo com `-no-visits`.
 
 ## O espaço em disco
 
@@ -395,7 +429,7 @@ Retry-After: 1
   servidor (`/v1/metrics/...`) têm conta separada. Páginas, arquivos e mapa
   não têm limite.
 - O pedido barrado não entra em `/v1/metrics/requests` nem em
-  `/v1/metrics/minutes`.
+  `/v1/metrics/day`.
 
 `GET /v1/metrics/limits`, sem parâmetros. Um item para cada limite:
 

@@ -13,8 +13,8 @@
 //
 // The counters start at zero when the program starts.
 //
-// Minutes keeps the same counters once more for each of the last sixty
-// minutes, for what was answered to be told minute by minute.
+// Spans keeps the same counters once more for each quarter of an hour of
+// the last day, for what was answered to be told along the day.
 package metrics
 
 import (

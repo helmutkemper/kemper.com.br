@@ -36,7 +36,7 @@ func (item answeredItem) whole() bool {
 var counted = []string{
 	"GET /v1/categories", "GET /v1/places/nearby", "POST /v1/places/along", "GET /v1/routes", "POST /v1/corridors",
 	"GET /v1/streets/search", "GET /v1/roads/nearby", "GET /v1/buildings/nearby", "GET /v1/transit/stops/nearby", "GET /v1/transit/lines/nearby", "GET /v1/transit/lines/path",
-	"GET /v1/transit/connections", "GET /v1/dataset", "GET /v1/metrics/requests", "GET /v1/metrics/minutes", "GET /v1/metrics/storage",
+	"GET /v1/transit/connections", "GET /v1/dataset", "GET /v1/metrics/requests", "GET /v1/metrics/day", "GET /v1/metrics/pages", "GET /v1/metrics/storage",
 	"GET /v1/metrics/volume", "GET /v1/metrics/process", "GET /v1/metrics/limits", " /v1/",
 }
 
@@ -165,7 +165,7 @@ func TestRequestMetrics(t *testing.T) {
 // around it: the status, the body and the headers.
 func TestMeasuredChangesNoAnswer(t *testing.T) {
 	site, router := townAndRouter(t)
-	bare := service{index: router.Index, router: router, requests: metrics.NewRequests(), minutes: metrics.NewMinutes()}
+	bare := service{index: router.Index, router: router, requests: metrics.NewRequests(), spans: metrics.NewSpans()}
 	for _, request := range []struct {
 		method, address, body string
 		direct                http.HandlerFunc
@@ -311,14 +311,14 @@ func TestBodyOverTheLimitClosesTheConnection(t *testing.T) {
 // thing, with and without it.
 func BenchmarkMeasured(b *testing.B) {
 	_, router := townAndRouter(b)
-	bare := service{index: router.Index, router: router, requests: metrics.NewRequests(), minutes: metrics.NewMinutes()}
+	bare := service{index: router.Index, router: router, requests: metrics.NewRequests(), spans: metrics.NewSpans()}
 	for _, run := range []struct {
 		name   string
 		answer http.HandlerFunc
 	}{
 		{"without", bare.categories},
 		{"with", measured(bare.requests.Endpoint("GET /v1/categories"), nil, bare.categories)},
-		{"with, and by the minute", measured(bare.requests.Endpoint("GET /v1/categories "), bare.minutes, bare.categories)},
+		{"with, and in the day", measured(bare.requests.Endpoint("GET /v1/categories "), bare.spans, bare.categories)},
 	} {
 		b.Run(run.name, func(b *testing.B) {
 			request := httptest.NewRequest("GET", "/v1/categories", nil)
