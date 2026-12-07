@@ -12,6 +12,15 @@
 # What it says is in Portuguese, the language of who it was made for; what
 # the scripts it calls say is in English, as everywhere in this repository.
 #
+# Its thirteenth choice looks over the whole account, in every region, with
+# account.sh, and tells what is the site's from what is not: the one to use
+# when the bill, or a message from AWS, speaks of something the site does
+# not use. It only reads.
+#
+# Its fourteenth asks AWS, with bill.sh, what the account spent this month,
+# service by service. That question costs US$ 0.01 on the bill of the
+# account, so the menu says so and asks before it puts it.
+#
 # The choices made here (the name of the site, the machine, the hours) are
 # kept from one time to the next in ~/.portfolio-geo-aws, a file of
 # NAME=value lines that can be removed at any time. Nothing secret goes in it.
@@ -58,6 +67,7 @@ reminder_email=""
 # --- small things ---------------------------------------------------------------------
 
 rule() { echo "------------------------------------------------------------------------"; }
+tab="$(printf '\t')"
 
 # answer asks one line of whoever is at the keyboard and leaves it in $answer.
 # With nobody there to answer (the input ended), the menu ends.
@@ -639,6 +649,208 @@ show_status() {
 	run_script status
 }
 
+# kind_in_words says in Portuguese a kind of thing, as account.sh names it.
+kind_in_words() {
+	case "$1" in
+	machine) echo "máquina" ;;
+	disk) echo "disco" ;;
+	copy) echo "cópia de disco" ;;
+	address) echo "IP reservado" ;;
+	gateway) echo "NAT gateway" ;;
+	balancer) echo "balanceador de carga" ;;
+	database) echo "banco de dados (RDS)" ;;
+	stack) echo "pilha do CloudFormation" ;;
+	mail) echo "identidade de e-mail (SES)" ;;
+	bucket) echo "bucket do S3" ;;
+	zone) echo "zona de DNS (Route 53)" ;;
+	*) echo "$1" ;;
+	esac
+}
+
+# how_it_is_charged says, of a kind of thing, what AWS charges for. No
+# prices: they change, and the bill has them.
+how_it_is_charged() {
+	case "$1" in
+	machine) echo "cobra por hora enquanto ligada; parada, cobra só o disco dela" ;;
+	disk) echo "cobra por GB guardado, por mês, em uso ou não" ;;
+	copy) echo "cobra por GB guardado, por mês" ;;
+	address) echo "cobra por hora, em uso ou não" ;;
+	gateway) echo "cobra por hora, e pelo que passa por ele" ;;
+	balancer) echo "cobra por hora, e pelo que passa por ele" ;;
+	database) echo "cobra por hora enquanto ligado, e pelo disco mesmo parado" ;;
+	stack) echo "não cobra; é só a lista do que foi criado junto, e o que custa é o que ela criou" ;;
+	mail) echo "não cobra por existir; o SES cobra pelos e-mails enviados" ;;
+	bucket) echo "cobra pelo que está guardado nele; vazio, não cobra" ;;
+	zone) echo "cobra por mês, usada ou não" ;;
+	*) echo "veja na fatura" ;;
+	esac
+}
+
+# list_found writes, of the lines account.sh left in a file, those of one
+# owner: where, the kind in words, the name, and what there is to say of it.
+list_found() {
+	local whose where what name detail
+	while IFS="$tab" read -r whose where what name detail; do
+		[ "$whose" = "$1" ] || continue
+		[ "$where" != "global" ] || where="conta toda"
+		case "$detail" in
+		"in use") detail="em uso" ;;
+		"not in use") detail="sem uso" ;;
+		"since "*) detail="desde ${detail#since }" ;;
+		*" records") detail="${detail% records} registros" ;;
+		esac
+		if [ "$name" = "-" ]; then
+			echo "  $where  $(kind_in_words "$what"): $detail"
+		else
+			echo "  $where  $(kind_in_words "$what"): $name ($detail)"
+		fi
+	done <"$2"
+}
+
+# show_account looks over the whole account with account.sh and says what
+# it found in the words of the menu: what is the site's, what is not, and
+# what could not be looked at. Nothing on AWS is touched by it.
+show_account() {
+	needs_aws || return
+	local found looked kinds what
+	found="$(mktemp "${TMPDIR:-/tmp}/account-found.XXXXXX")" || {
+		echo "Não foi possível criar um arquivo de trabalho."
+		return
+	}
+	echo
+	echo "Olhando a conta inteira, em todas as regiões. Só lê: não muda nada na AWS e não custa."
+	echo "Leva até um minuto..."
+	if ! run_script account >"$found"; then
+		rm -f "$found"
+		echo
+		echo "A conta não pôde ser olhada: o motivo está dito acima."
+		return
+	fi
+	looked="$(grep -c "^looked$tab" "$found" || true)"
+	echo
+	rule
+	if [ "$looked" = 1 ]; then
+		echo " A conta inteira: 1 região olhada"
+	else
+		echo " A conta inteira: $looked regiões olhadas"
+	fi
+	rule
+	echo "Do site (pilha $stack, em $region):"
+	if grep -q "^site$tab" "$found"; then
+		list_found site "$found"
+	else
+		echo "  nada: nem máquina, nem IP reservado, nem lembrete"
+	fi
+	echo
+	if grep -q "^other$tab" "$found"; then
+		echo "ALÉM DO SITE:"
+		list_found other "$found"
+		echo
+		echo "Como a AWS cobra por cada tipo:"
+		kinds="$(grep "^other$tab" "$found" | cut -f 3 | LC_ALL=C sort -u)"
+		for what in $kinds; do
+			echo "  $(kind_in_words "$what"): $(how_it_is_charged "$what")"
+		done
+		echo
+		echo "Nada disto foi criado pelos scripts deste projeto, e nada foi mexido. Confira no console da"
+		echo "AWS, na região dita em cada linha, se é seu e se ainda é preciso."
+	else
+		echo "Além do site: nada, nos tipos de coisa olhados."
+	fi
+	if grep -q "^unseen$tab" "$found"; then
+		echo
+		echo "NÃO DEU PARA OLHAR (a AWS não respondeu, ou este login não tem permissão):"
+		list_found unseen "$found"
+		echo "Do que está nesta lista nada se sabe: pode haver ou não."
+	fi
+	echo
+	echo "O que foi olhado, em cada região: máquinas, discos, cópias de disco, IPs reservados, NAT"
+	echo "gateways, balanceadores de carga, bancos de dados RDS, pilhas do CloudFormation e identidades"
+	echo "de e-mail do SES. E, na conta toda: buckets do S3 e zonas de DNS do Route 53."
+	echo
+	echo "O que isto não vê: os outros serviços da AWS. A fatura mostra tudo o que a conta gasta: no"
+	echo "console da AWS, em Billing and Cost Management, na página Bills. A opção 14 pergunta o gasto"
+	echo "do mês à AWS, por US\$ 0,01."
+	rm -f "$found"
+}
+
+# show_bill asks AWS, with bill.sh, what the account spent this month, and
+# says it in the words of the menu. The question costs a cent on the bill
+# of the account: it is asked only after a yes, and once.
+show_bill() {
+	needs_aws || return
+	local found errors from state
+	echo
+	echo "A AWS cobra US\$ 0,01 por esta consulta, na fatura da conta. Os mesmos valores estão, de graça,"
+	echo "no console da AWS: Billing and Cost Management, página Bills."
+	if ! confirmed "Fazer a consulta, por US\$ 0,01?"; then
+		echo "Nada foi perguntado à AWS, e nada foi cobrado."
+		return
+	fi
+	found="$(mktemp "${TMPDIR:-/tmp}/bill-found.XXXXXX")" || found=""
+	errors="$(mktemp "${TMPDIR:-/tmp}/bill-errors.XXXXXX")" || errors=""
+	if [ -z "$found" ] || [ -z "$errors" ]; then
+		rm -f "$found" "$errors"
+		echo "Não foi possível criar um arquivo de trabalho. Nada foi perguntado à AWS."
+		return
+	fi
+	echo
+	echo "Perguntando à AWS..."
+	if ! run_script bill PAID=yes >"$found" 2>"$errors"; then
+		cat "$errors"
+		echo
+		if grep -qi "not enabled for cost explorer" "$errors"; then
+			echo "O Cost Explorer, que responde a esta consulta, não está ligado nesta conta. Liga-se uma vez,"
+			echo "no console da AWS: Billing and Cost Management, Cost Explorer. Depois de ligado não se"
+			echo "desliga, e os valores levam até um dia para aparecer."
+		elif grep -q "not authorized to perform: ce:" "$errors"; then
+			echo "Este login não tem permissão para ver os gastos da conta (ce:GetCostAndUsage)."
+		elif grep -q "DataUnavailable" "$errors"; then
+			echo "A AWS ainda não tem os valores. Se o Cost Explorer foi ligado há pouco, leva até um dia."
+		fi
+		echo "A consulta não deu certo: o motivo está dito acima."
+		rm -f "$found" "$errors"
+		return
+	fi
+	from="$(grep "^period$tab" "$found" | cut -f 2)"
+	state="$(grep "^period$tab" "$found" | cut -f 4)"
+	echo
+	rule
+	if [ "$state" = "final" ]; then
+		echo " O que a conta gastou neste mês, desde ${from:8:2}/${from:5:2}"
+	else
+		echo " O que a conta gastou neste mês, desde ${from:8:2}/${from:5:2} (estimativa: o mês não fechou)"
+	fi
+	rule
+	if grep -q "^cost$tab" "$found"; then
+		# The amounts come with all their decimals: here they are money, with
+		# the comma of Portuguese. What was used and cost nothing is named apart.
+		awk -F "$tab" '
+			function money(value,   text) { text = sprintf("%.2f", value); sub(/\./, ",", text); return text }
+			function coin(unit) { return unit == "USD" ? "US$" : unit }
+			$1 != "cost" { next }
+			{ amount = $3 + 0; total += amount; unit = $4 }
+			amount == 0 { free = free (free == "" ? "" : ", ") $2; next }
+			amount > -0.005 && amount < 0.005 { printf "  menos de %s 0,01  %s\n", coin($4), $2; next }
+			{ printf "  %s %8s  %s\n", coin($4), money(amount), $2 }
+			END {
+				printf "  %s %8s  total\n", coin(unit), money(total)
+				if (free != "") printf "\nUsado sem custo: %s.\n", free
+			}' "$found"
+	else
+		echo "  nada: a AWS não tem gasto nenhum a contar neste mês."
+	fi
+	if grep -q "^more$tab" "$found"; then
+		echo
+		echo "A AWS tem mais serviços a contar do que couberam em uma resposta, e o resto custaria outra"
+		echo "consulta: o total acima não é o da conta inteira. A fatura, no console, mostra todos."
+	fi
+	echo
+	echo "Os valores são os da AWS, pelos dias do relógio dela (UTC), e chegam com até um dia de atraso."
+	echo "A consulta foi feita uma vez, e custou US\$ 0,01 à conta."
+	rm -f "$found" "$errors"
+}
+
 describe_choices() {
 	if [ -n "$domain" ]; then
 		echo "  nome do site:   $domain  (https://$domain, com certificado do Let's Encrypt)"
@@ -913,8 +1125,9 @@ remove_everything() {
 	rule
 	what_is_left
 	echo
-	echo "O que isto não vê: outras regiões e outros serviços da conta. A fatura mostra tudo o que a"
-	echo "conta gasta: no console da AWS, em Billing and Cost Management, na página Bills."
+	echo "O que isto não vê: outras regiões e outros serviços da conta. A opção 13 olha a conta inteira,"
+	echo "em todas as regiões. A fatura mostra tudo o que a conta gasta: no console da AWS, em Billing"
+	echo "and Cost Management, na página Bills."
 	echo
 	echo "Fora da AWS continuam: o registro do domínio (registro.br) e o repositório no GitHub."
 	echo
@@ -1053,6 +1266,8 @@ while true; do
  10) Baixar as visitas contadas pelo site
  11) Lembrete semanal por e-mail: ligar ou desligar
  12) Ver o site neste computador, sem AWS
+ 13) Ver o que há na conta inteira da AWS, além do site
+ 14) Ver o que a conta gastou neste mês, por serviço (a consulta custa US$ 0,01)
   0) Sair
 END
 	ask "Escolha: "
@@ -1074,6 +1289,8 @@ END
 	10) fetch_visits ;;
 	11) reminder_choice ;;
 	12) view_here ;;
+	13) show_account ;;
+	14) show_bill ;;
 	0 | q | Q | sair) exit 0 ;;
 	'') continue ;;
 	*) echo "Não há a opção \"$answer\"." ;;

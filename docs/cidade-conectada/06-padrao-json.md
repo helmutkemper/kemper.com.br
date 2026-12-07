@@ -293,7 +293,8 @@ igual a `/v1/`, para os pedidos a endereços que não existem.
   aparece na própria resposta.
 
 A página `/observabilidade/` mostra essa resposta em uma tabela e pergunta de
-novo a cada dois segundos.
+novo a cada dois segundos. Cada linha leva o nome que a consulta tem no site
+e, embaixo, o endereço que a responde.
 
 ## As últimas 24 horas
 

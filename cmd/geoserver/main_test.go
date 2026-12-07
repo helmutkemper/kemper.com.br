@@ -555,15 +555,21 @@ func TestObservabilityPage(t *testing.T) {
 			t.Errorf("the page loads something it should not: %s", loaded)
 		}
 	}
-	// The only things it asks are its seven endpoints.
+	// The only things it asks are its seven endpoints. The names it has for
+	// the questions of the server are a list of addresses, and ask nothing.
+	listed, put := strings.Index(page, "const questionNames = {"), strings.Index(page, "const put = ")
+	if listed < 0 || put < listed {
+		t.Fatalf("the page has no list of the names of the questions: at %d, before %d", listed, put)
+	}
+	nameList, asking := page[listed:put], page[:listed]+page[put:]
 	asked := 0
 	for _, endpoint := range []string{"/v1/metrics/requests", "/v1/metrics/day", "/v1/metrics/pages", "/v1/metrics/storage", "/v1/metrics/volume", "/v1/metrics/process", "/v1/metrics/limits"} {
-		if !strings.Contains(page, "'"+endpoint+"'") {
+		if !strings.Contains(asking, "'"+endpoint+"'") {
 			t.Errorf("the page does not ask %s", endpoint)
 		}
-		asked += strings.Count(page, endpoint)
+		asked += strings.Count(asking, endpoint)
 	}
-	if strings.Count(page, "fetch(") != 1 || strings.Count(page, "/v1/") != asked {
+	if strings.Count(page, "fetch(") != 1 || strings.Count(asking, "/v1/") != asked || strings.Contains(nameList, "fetch") {
 		t.Errorf("the page asks for more than its endpoints")
 	}
 	// Its charts are of the last day, a quarter of an hour at a time, and say
@@ -631,10 +637,59 @@ func TestObservabilityPage(t *testing.T) {
 	if questions < byEndpoint || own < questions {
 		t.Fatalf("the table of what the page asks does not come after that of the questions about the map: at %d and %d", questions, own)
 	}
-	for _, part := range []string{"Uma linha para cada consulta ao mapa.", "O que esta página pede para se manter atualizada fica à parte, fora do total: deixá-la aberta não muda estes números.",
+	for _, part := range []string{"Uma linha para cada consulta ao mapa, pelo nome que ela tem no site e, embaixo, o endereço que a responde.", "O que esta página pede para se manter atualizada fica à parte, fora do total: deixá-la aberta não muda estes números.",
 		`<details class="same own">`, `<summary>O que esta página pede ao servidor, fora do total: <span id="own-count">…</span></summary>`, `<table class="answered own" role="table">`,
 		`<th scope="row" role="rowheader">Total desta página</th>`, `id="own-requests"`, `id="own-client"`, `id="own-server"`, `id="own-sent"`, `id="own-received"`,
 		"document.getElementById(own.has(name) ? 'rows-own' : 'rows').append(line);", "const into = own.has(item.endpoint.method + ' ' + item.endpoint.path) ? mine : sum;"} {
+		if strings.Count(page, part) != 1 {
+			t.Errorf("the page lacks %q, or has it more than once", part)
+		}
+	}
+	// Each question is called by the name it has on the site, with its
+	// address under the name. One that a page of the panel shows by itself
+	// has the title of that page, and leads to it.
+	described := map[string]string{}
+	for _, one := range regexp.MustCompile(`\{ id: '([a-z.]+)', title: '[^']+', method: '([A-Z]+)', path: '([^']+)'`).FindAllStringSubmatch(string(panelPage), -1) {
+		described[one[1]] = one[2] + " " + one[3]
+	}
+	shown := regexp.MustCompile(`'(/painel/[a-z-]+/)': \{ title: '([^']+)', shows: \['([a-z.]+)'\]`).FindAllStringSubmatch(string(panelPage), -1)
+	if len(shown) != len(panelPages)-1 {
+		t.Fatalf("%d pages of the panel show one question each, of %d", len(shown), len(panelPages)-1)
+	}
+	for _, one := range shown {
+		question := described[one[3]]
+		if question == "" || !strings.Contains(nameList, "  '"+question+"': ['"+one[2]+"', '"+one[1]+"'],\n") {
+			t.Errorf("the page does not call %q %q, leading to %s", question, one[2], one[1])
+		}
+	}
+	// And every question the server has, about the map or about itself, has
+	// a name here, and nothing else has one.
+	status, body := get(t, site, "GET", "/v1/metrics/requests")
+	var told struct {
+		Data []struct {
+			Endpoint struct {
+				Method string `json:"method"`
+				Path   string `json:"path"`
+			} `json:"endpoint"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(body), &told); status != http.StatusOK || err != nil {
+		t.Fatalf("/v1/metrics/requests: status %d, %v", status, err)
+	}
+	served := 0
+	for _, one := range told.Data {
+		if one.Endpoint.Method == "" {
+			continue
+		}
+		served++
+		if !regexp.MustCompile(`(?m)^  '` + regexp.QuoteMeta(one.Endpoint.Method+" "+one.Endpoint.Path) + `': \['[^']+'(, '/painel/[a-z-]+/')?\],$`).MatchString(nameList) {
+			t.Errorf("the page has no name for %s %s", one.Endpoint.Method, one.Endpoint.Path)
+		}
+	}
+	if named := strings.Count(nameList, "': ['"); served != 20 || named != served {
+		t.Errorf("the page names %d questions, and the server has %d, want 20", named, served)
+	}
+	for _, part := range []string{"const [called, shownAt] = questionNames[name] || [];", "head.className = 'named';", ".answered tbody th .name, .answered tbody th .address { display: block; }"} {
 		if strings.Count(page, part) != 1 {
 			t.Errorf("the page lacks %q, or has it more than once", part)
 		}

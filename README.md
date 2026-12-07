@@ -1360,6 +1360,17 @@ request of the page that was refused. Each row is of one endpoint (requests,
 those refused, those the server failed, the median, the 95th percentile and
 the longest time in milliseconds, and the bytes sent and received); then
 come the request and the text that came back.
+
+A row is called by the name its question has on the site, with the address
+under the name, smaller: a visitor knows the demonstrations by their names,
+not by their addresses. For a question that a page of the panel shows by
+itself, the name is the title of that page and leads to it; for what the
+page itself asks, it is the heading of the part that shows it. A question
+the server has and the page has no name for is still shown, by its address
+alone. A test keeps the names those the panel gives its pages, and fails
+when the server has a question with no name here. Of 13 deliberate mistakes
+put into the names and into how they are laid out, at a desk and on a
+phone, all 13 made a check fail, in the Go tests or in headless Chrome.
 Where the window is too narrow for the table, each endpoint is a block with
 its figures under its name, each figure with the name of its column. When
 the server does not answer the page says so and keeps the numbers of the
@@ -2284,6 +2295,8 @@ whoever built the image for the first time.
 bash deploy/aws/up.sh          # about ten minutes; prints the address and waits until it answers
 bash deploy/aws/status.sh      # what the machine is doing, in its own words
 bash deploy/aws/down.sh        # deletes everything, and checks that nothing is left
+bash deploy/aws/account.sh     # what there is in the whole account, the site's and not: it only reads
+PAID=yes bash deploy/aws/bill.sh   # what the account spent this month, by service: AWS charges US$ 0.01 to tell
 
 DOMAIN=example.com bash deploy/aws/up.sh     # the same, at https://example.com (see "With a name, over HTTPS")
 
@@ -2460,6 +2473,80 @@ its domain.
   from outside, and the message says so. A machine with an end, which ends
   itself, leaves its stack and its reminder behind until `down.sh`.
 
+### The whole account
+
+The scripts above look at the site: its stack, in its region. An account
+can have more in it than that, from other days and other projects, and a
+message from AWS about something the site does not use, or a line on the
+bill, is how it is usually found out. So:
+
+```sh
+bash deploy/aws/account.sh
+```
+
+In every region the account has on, it lists the kinds of thing AWS charges
+for by the hour or by the month: machines, disks, copies of disks, reserved
+addresses, NAT gateways, load balancers, databases of RDS. And two that cost
+nothing by being there but explain such a message: the stacks of
+CloudFormation and the identities of e-mail of SES. And, for the account as
+a whole, the buckets of S3 and the zones of names of Route 53. One line a
+thing, of five parts with a tab between them: whose it is, `site` or
+`other`, where, what, its name, and what there is to say of it.
+
+- **It only reads.** It asks AWS to describe and to list, and nothing
+  else: nothing is made, changed or removed, and AWS does not charge for
+  those questions.
+- **What is the site's.** What the stack made, in its region: the machine,
+  the disk that machine uses, the fixed address kept under the name of the
+  stack, and the stack itself with the one of the reminder. A stack of the
+  same name in another region is not the site's.
+- **Not seen is not nothing.** When AWS does not answer for a kind of thing
+  in a region, for the lack of a permission say, a line beginning `unseen`
+  says so, with the name AWS gives the error. A service a region does not
+  have is nothing there, and no line.
+- **An address of e-mail is not written whole,** as everywhere in these
+  scripts: its first letter and its domain.
+- **What it does not see** is every other service of AWS, and what any of
+  it costs. The bill is where all of it shows: in the console, Billing and
+  Cost Management, Bills.
+
+The thirteenth choice of the menu runs it and says what it found in
+Portuguese: first what is the site's, then the rest, with how AWS charges
+for each kind that was found, and apart what could not be looked at.
+
+### What the account has spent
+
+What `account.sh` lists is what there is, not what it costs, and only of
+the kinds it knows. What the account has spent is AWS's to tell, and it
+tells it for the whole account, every region and every service:
+
+```sh
+PAID=yes bash deploy/aws/bill.sh
+```
+
+From the first day of the month to today, a line for each service with
+what AWS says it cost, the dearest first, and those that were used and
+cost nothing with 0.
+
+- **The question is not free.** Cost Explorer, which answers it, charges
+  US$ 0.01 a question, on the bill of the account. So the script asks
+  nothing, not even who is asking, unless `PAID=yes` says the cent is
+  agreed to; and then it asks once. When AWS has more services to tell
+  than came in one answer, it says so in a last line and does not ask for
+  the rest.
+- **The same is free to read** in the console: Billing and Cost
+  Management, Bills.
+- **Cost Explorer has to be on** in the account. That is done once, in the
+  console, and cannot be undone; for a day after it AWS has nothing to
+  tell.
+- **The amounts are AWS's own,** with all their decimals, by the days of
+  its clock, which is UTC, and up to a day late. While the month is not
+  closed they are an estimate, and the line of the period says so.
+
+The fourteenth choice of the menu says the price, asks, and only after a
+yes runs it: the amounts as money, the total, and apart the services that
+were used and cost nothing.
+
 ### From a menu
 
 ```sh
@@ -2472,9 +2559,10 @@ top it says what there is on AWS at that moment and what of it is being paid
 for: the machine, the fixed address, both, or nothing. Below, by number: see
 what the machine is doing, bring the site up, take it down, give the fixed
 address back, remove everything, log in, install or update the AWS CLI, the
-choices, the keys, fetching the visits, the weekly reminder, and the site
-run on this computer. It does nothing to AWS that the scripts beside it do
-not do: it asks, calls them and shows what they say.
+choices, the keys, fetching the visits, the weekly reminder, the site run
+on this computer, a look over the whole account, and what the account
+spent this month. It does nothing to AWS that the scripts beside it do not
+do: it asks, calls them and shows what they say.
 
 - **The choices are kept.** The name of the site, the machine and the hours
   are asked once and kept in `~/.portfolio-geo-aws`, a file of `NAME=value`
@@ -2507,7 +2595,8 @@ not do: it asks, calls them and shows what they say.
   of the kinds a site like this could leave: machines, disks, reserved
   addresses, copies of disks. Whatever it finds it shows, the site's or
   not, and touches none of it. It says what it cannot see, other regions
-  and other services, and where all of it is seen: the bill.
+  and other services, which choice looks over the other regions, the
+  thirteenth, and where all of it is seen: the bill.
 - **A fixed address given back leaves the domain pointing at it.** AWS hands
   the address to the next one who asks, and whoever gets it answers at the
   names of the domain, and could have a certificate for them. So the menu,
@@ -2671,6 +2760,36 @@ and neither key was on the console. Of 148 deliberate mistakes put into the
 scripts and the templates, 144 made a check fail at once, and the four that
 did not got a check that does.
 
+`account.sh` and the thirteenth choice of the menu were run against the
+AWS command line itself with AWS taken out: the program pip installs, in
+its version 1, reading the command line, applying `--query`, writing
+`--output text` and saying an error as it does, and only its call to AWS
+replaced by answers read from files, each checked against the description
+AWS publishes of that answer, so that none has a part the real one lacks.
+76 checks: an account with the site up and with things that are not the
+site's beside it, in another region and in no region; a machine that
+ended, a gateway that was deleted and the copies other accounts made
+public, which are not listed; a stack of the same name in another region;
+another stack and another region for the site; a question AWS refuses, a
+service a region does not have, regions that cannot be listed, no
+credentials, no command line; an account with nothing; that nothing is
+asked of AWS but to describe, to list and who is asking; and that no folder
+or file is left behind. Of 28 deliberate mistakes put into the two, 25 made
+a check fail at once, and the three that did not got a check that does.
+
+`bill.sh` and the fourteenth choice were run the same way. 67 checks, of
+which the first is a count: how many times AWS is asked what the account
+spent. None without `PAID=yes`, whatever else is said in its place; none
+when the menu is answered anything but yes; once after a yes, and once
+still when AWS has more to tell. Then the days asked about, on the first
+and on the last day of a month and in a February of 29 days, with the date
+of macOS and with that of Linux; the order and the form of the amounts,
+with one of less than a cent, one that cost nothing, one that came back to
+the account and one in another currency; and what is said when Cost
+Explorer is not on, when the login may not see the costs and when AWS has
+no figures yet. Of 28 deliberate mistakes put into the two, all 28 made a
+check fail.
+
 Not run: the map cut out of the Protomaps basemap inside the stand-in image
 (on AWS it was), and the bash of macOS in every branch of the scripts,
 though the ones taken on 27 November ran on it. The server setting itself up
@@ -2696,6 +2815,20 @@ the publishing of Amazon SNS itself, as a role that may do only that. That
 AWS makes the role in time for the schedule, sends the confirmation, and
 delivers the message with its subject and its lines as written, was not
 seen.
+
+The look over the whole account was not run against an account here
+either: what AWS answers was made up from its descriptions. It was then run
+once against a real account, on the Mac of who the site was made for:
+seventeen regions looked in, what is the site's told from what is not, and
+nothing it could not look at. Which version of the command line and of bash
+ran it there was not noted, nor how long it took; and what a login without
+a permission is told was still not seen.
+
+Nor `bill.sh`, against an account: nothing was asked of Cost Explorer, and
+no cent was spent to check it. What it answers was made up from the
+description AWS publishes. The words AWS uses when Cost Explorer is not on
+were written from memory of them, not read from AWS: if they are others,
+the menu still shows what AWS said, and only does not explain it.
 
 ## Where the questions have answers
 
@@ -3036,7 +3169,8 @@ update-portfolio.sh       installs a newer portfolio-geo*.zip from ~/Downloads i
 Dockerfile                the image: the programs and go-pmtiles, no data
 compose.yaml              the site in containers on this machine: setup, then server
 deploy/aws                the demo on AWS: stack.yaml, and up.sh, status.sh, down.sh, visits.sh, menu.sh;
-                          reminder.yaml, and reminder-on.sh, reminder-off.sh
+                          reminder.yaml, and reminder-on.sh, reminder-off.sh; account.sh, for the whole account,
+                          and bill.sh, for what it spent
 docs/data-files           from the .osm.pbf to the files of the data folder: the decoding, the phases, every file to the byte
 docs/cidade-conectada     notes, in Portuguese, on a product imagined on top of this code; its first endpoints are in internal/api
 cmd/geobuild              .osm.pbf -> store files

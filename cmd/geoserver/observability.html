@@ -45,6 +45,13 @@
   .answered tbody th { font-weight: 400; }
   .answered tbody th .method { display: inline-block; min-width: 2.9rem; color: var(--soft); font: 0.75rem var(--code); }
   .answered tbody th .about { color: var(--soft); font-size: 0.85rem; }
+  /* A question that has a name on the site is called by it, and its address
+     goes under the name, smaller: the name is what a visitor knows it by. */
+  .answered tbody th .name, .answered tbody th .address { display: block; }
+  .answered tbody th .address { margin-top: 0.15rem; color: var(--soft); font-size: 0.8rem; }
+  .answered tbody th .address .method { min-width: 0; margin-right: 0.3rem; }
+  .answered tbody th .address .about { font-size: inherit; }
+  .answered tbody tr.idle th a { color: var(--soft); }
   .answered td { font-variant-numeric: tabular-nums lining-nums; font-stretch: 88%; }
   .answered tbody tr.idle th, .answered tbody tr.idle td { color: var(--soft); }
   .answered td.wrong { color: var(--bad); font-weight: 600; }
@@ -64,7 +71,7 @@
     .answered tbody th, .answered tfoot th { grid-column: 1 / -1; overflow-wrap: anywhere; }
     .answered td::before { content: attr(data-label); display: block; color: var(--soft); font-size: 0.78rem; font-stretch: 100%; font-weight: 400; }
     .answered td:empty, .answered tbody tr.idle td { display: none; }
-    .answered tbody tr.idle th::after { content: " · nenhum pedido"; font-size: 0.85rem; }
+    .answered tbody tr.idle th:not(.named)::after, .answered tbody tr.idle th .name::after { content: " · nenhum pedido"; font-size: 0.85rem; }
     .answered tfoot tr { border-top: 1px solid var(--ink); border-bottom: 1px solid var(--mist); }
     .answered tfoot th, .answered tfoot td { border: 0; }
   }
@@ -224,7 +231,7 @@
 
   <section>
     <h2>Por consulta</h2>
-    <p class="lead">Uma linha para cada consulta ao mapa. Os tempos são do servidor: do momento em que o pedido chega até a resposta ser entregue à conexão. O que esta página pede para se manter atualizada fica à parte, fora do total: deixá-la aberta não muda estes números.</p>
+    <p class="lead">Uma linha para cada consulta ao mapa, pelo nome que ela tem no site e, embaixo, o endereço que a responde. Os tempos são do servidor: do momento em que o pedido chega até a resposta ser entregue à conexão. O que esta página pede para se manter atualizada fica à parte, fora do total: deixá-la aberta não muda estes números.</p>
     <div class="wide">
       <!-- The roles say again what the elements already are: on a narrow
            window the table is laid out as blocks, and a browser then forgets
@@ -434,6 +441,33 @@ const storageEvery = 30000;
 const limitsAddress = '/v1/metrics/limits';
 const own = new Set([address, dayAddress, pagesAddress, processAddress, storageAddress, volumeAddress, limitsAddress].map((one) => 'GET ' + one));
 
+// The name each question has on the site, and the page that shows it when it
+// has one of its own: a visitor knows the demonstrations by their names, not
+// by their addresses. Those of the panel are the titles the panel gives its
+// pages, and those of this page, the headings of its parts.
+const questionNames = {
+  'GET /v1/categories': ['Categorias de lugar'],
+  'GET /v1/places/nearby': ['Pontos de interesse', '/painel/pontos-de-interesse/'],
+  'POST /v1/places/along': ['Na rota', '/painel/na-rota/'],
+  'GET /v1/routes': ['Rota', '/painel/rota/'],
+  'POST /v1/corridors': ['Faixa', '/painel/faixa/'],
+  'GET /v1/streets/search': ['Busca de rua', '/painel/ruas/'],
+  'GET /v1/roads/nearby': ['Malha de ruas', '/painel/malha/'],
+  'GET /v1/buildings/nearby': ['Construções', '/painel/construcoes/'],
+  'GET /v1/transit/stops/nearby': ['Paradas', '/painel/paradas/'],
+  'GET /v1/transit/lines/nearby': ['Linhas que passam por um ponto'],
+  'GET /v1/transit/lines/path': ['Trajeto de uma linha'],
+  'GET /v1/transit/connections': ['Ônibus', '/painel/onibus/'],
+  'GET /v1/dataset': ['Dados do mapa'],
+  'GET /v1/metrics/requests': ['Por consulta'],
+  'GET /v1/metrics/day': ['As últimas 24 horas'],
+  'GET /v1/metrics/pages': ['Páginas abertas'],
+  'GET /v1/metrics/storage': ['Espaço em disco'],
+  'GET /v1/metrics/volume': ['Espaço livre no disco'],
+  'GET /v1/metrics/process': ['O programa'],
+  'GET /v1/metrics/limits': ['Limite de uso'],
+};
+
 const put = (id, text) => { const element = document.getElementById(id); if (element.textContent !== text) element.textContent = text; };
 const number = (value) => value.toLocaleString('pt-BR');
 
@@ -498,12 +532,30 @@ function row(item) {
     const path = document.createElement('span');
     path.className = 'code';
     path.textContent = item.endpoint.path;
-    head.append(method, ' ', path); // the space is for whoever copies the row, or hears it read
+    // The spaces are for whoever copies the row, or hears it read.
+    const address = document.createElement('span');
+    address.append(method, ' ', path);
     if (own.has(name)) {
       const about = document.createElement('span');
       about.className = 'about';
       about.textContent = ' (esta página)';
-      head.append(about);
+      address.append(about);
+    }
+    const [called, shownAt] = questionNames[name] || [];
+    if (called) {
+      // A question the server has and this page has no name for is still
+      // shown, by its address alone.
+      const title = document.createElement(shownAt ? 'a' : 'span');
+      title.textContent = called;
+      if (shownAt) title.href = shownAt;
+      const label = document.createElement('span');
+      label.className = 'name';
+      label.append(title);
+      address.className = 'address';
+      head.className = 'named';
+      head.append(label, ' ', address);
+    } else {
+      head.append(address);
     }
   } else {
     // What is under /v1 and is no endpoint: answered "not_found".
