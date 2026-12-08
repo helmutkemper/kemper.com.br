@@ -1234,9 +1234,9 @@ the way to reach him, is a button. On a phone the name goes up with the
 page and the links stay, in one line. This is of the home page alone, a
 class in `site.css` and a few lines of its script; the other pages keep the
 strip above, as it was. Then come the
-demonstrations, those that are ready and those that are not, in three areas:
-the maps, what the server tells about itself, and what is made with
-hardware. Its texts are in that file, to be edited by hand. One part of the
+demonstrations, those that are ready and the one that is not, in two areas:
+the maps, and what the server tells about itself. Its texts are in that
+file, to be edited by hand. One part of the
 area of the maps is not: under a few lines on why the site has no database
 and on how the server finds things without one (the files mapped in memory,
 the grid of cells, Dijkstra on travel time: what this file says at length,
@@ -2581,8 +2581,21 @@ do: it asks, calls them and shows what they say.
   replaced, asked.** Another name, another machine, another end or other
   keys: the menu shows the two side by side and, on a yes, takes the one
   down and brings the other up, keeping the fixed address. It says that the new one asks
-  for another certificate, of the five a week. A machine that is up as the
-  choices ask is left alone.
+  for another certificate, of the five a week.
+- **A machine that is up as the choices ask can still be behind the code.**
+  A machine builds the code once, as it starts: what is pushed afterwards
+  is not on the site until another machine is made. So the stack keeps the
+  commit its branch was at when it was asked for, and the second choice,
+  finding the site up as asked, reads what the branch has now and says the
+  two; then what publishing takes, which is the machine taken down and
+  another brought up, ten to fifteen minutes with the site away and another
+  certificate; and asks. On a yes it does the two in one go, keeping the
+  fixed address and the weekly reminder. It warns when this computer is at
+  another commit than GitHub, or has changes that were not committed: what
+  was not pushed is not what a machine builds. When the branch cannot be
+  read, the machine that is up is not taken down, since a new one would
+  have nothing to build. And a machine made before the commit was kept is
+  said to be so, and asked about all the same.
 - **The site here, before it goes there.** The twelfth choice runs the
   server on this computer, from the code as it is in the folder of the
   project (`go run ./cmd/geoserver -data data/geo -addr localhost:8080
@@ -2759,6 +2772,17 @@ name and without one; the page of the map had the address of the tiles;
 and neither key was on the console. Of 148 deliberate mistakes put into the
 scripts and the templates, 144 made a check fail at once, and the four that
 did not got a check that does.
+
+Publishing new code from the second choice was checked with the same
+stand-ins: 41 more checks, of the site up at the commit GitHub has, at
+another, and at one that was never kept; of GitHub not answering; of this
+computer at another commit and with a change not committed; of a yes, a no
+and no answer, counted by what is taken down and what is asked for, and in
+which order; with the reminder on, with a test certificate and without a
+name; and of a machine still starting, and of one that stopped. Of 16
+deliberate mistakes put into it, all 16 made a check fail. The commit is
+kept in the template as a parameter nothing is built from; that AWS takes
+the template with it was not seen, since no stack was made with it here.
 
 `account.sh` and the thirteenth choice of the menu were run against the
 AWS command line itself with AWS taken out: the program pip installs, in

@@ -174,13 +174,22 @@ func TestPageAndPaths(t *testing.T) {
 	if strings.Count(home[opening:demos], `<p class="who">`) != 2 {
 		t.Errorf("the opening of the home page has %d lines on who he is, want 2", strings.Count(home[opening:demos], `<p class="who">`))
 	}
-	// The demonstrations come in three areas. The maps say why there is no
+	// The demonstrations come in two areas. The maps say why there is no
 	// database, show what the server answered when the page opened, and
-	// list their pages; what the server answered about itself and what is
-	// made with hardware are areas apart.
-	maps, observability, hardware, end := strings.Index(home, `<div class="area" id="mapas">`), strings.Index(home, `<div class="area" id="observabilidade">`), strings.Index(home, `<div class="area" id="hardware">`), strings.Index(home, `<section id="experiencia">`)
-	if maps < demos || observability < maps || hardware < observability || end < hardware {
-		t.Fatalf("the demonstrations are not the maps, the observability and the hardware, in that order: at %d, %d, %d, %d, %d", demos, maps, observability, hardware, end)
+	// list their pages; what the server answered about itself is an area
+	// apart. There was a third, of what is made with hardware, with a
+	// tracker for a car that was being made: it was taken out of the page.
+	maps, observability, end := strings.Index(home, `<div class="area" id="mapas">`), strings.Index(home, `<div class="area" id="observabilidade">`), strings.Index(home, `<section id="experiencia">`)
+	if maps < demos || observability < maps || end < observability {
+		t.Fatalf("the demonstrations are not the maps and the observability, in that order: at %d, %d, %d, %d", demos, maps, observability, end)
+	}
+	if strings.Count(home[demos:end], `<div class="area"`) != 2 {
+		t.Errorf("%d areas of demonstrations, want two", strings.Count(home[demos:end], `<div class="area"`))
+	}
+	for _, gone := range []string{`id="hardware"`, "<h3>Hardware</h3>", "Rastreador", "OBD2", `<span class="title">`} {
+		if strings.Contains(home, gone) {
+			t.Errorf("the home page still has %q", gone)
+		}
 	}
 	for _, c := range []struct {
 		name     string
@@ -190,8 +199,7 @@ func TestPageAndPaths(t *testing.T) {
 		{"the maps", home[maps:observability], []string{"<h3>Mapas</h3>", "Tudo aqui roda sem banco de dados.", "é um serviço a menos para pagar e manter, e a velocidade não sofre.", `<div class="live"`, `id="answer"`, `id="por-que-porto-alegre"`, `<p id="como-funciona">Por dentro: `,
 			`href="/painel/pontos-de-interesse/"`, `href="/painel/rota/"`, `href="/painel/na-rota/"`, `href="/painel/ruas/"`, `href="/painel/paradas/"`, `href="/painel/onibus/"`, `href="/painel/construcoes/"`, `href="` + gameAddress + `"`},
 			[]string{"/observabilidade/", "Rastreador"}},
-		{"the observability", home[observability:hardware], []string{"<h3>Observabilidade</h3>", `<a class="title" href="/observabilidade/">O servidor ao vivo</a>`, `<span class="state ready">Pronta</span>`}, []string{"/painel/", "Rastreador", gameAddress + `"`}},
-		{"the hardware", home[hardware:end], []string{"<h3>Hardware</h3>", `<span class="title">Rastreador de veículo</span>`, `<span class="state">Em desenvolvimento</span>`}, []string{"/painel/", "/observabilidade/", "<a "}},
+		{"the observability", home[observability:end], []string{"<h3>Observabilidade</h3>", `<a class="title" href="/observabilidade/">O servidor ao vivo</a>`, `<span class="state ready">Pronta</span>`}, []string{"/painel/", "Rastreador", gameAddress + `"`}},
 	} {
 		if strings.Count(c.area, `<ul class="demos">`) != 1 {
 			t.Errorf("%s: %d lists, want one", c.name, strings.Count(c.area, `<ul class="demos">`))
@@ -230,8 +238,8 @@ func TestPageAndPaths(t *testing.T) {
 	if strings.Count(home, `href="`+code+`"`) != 2 || strings.Count(home, `href="https://github.com/helmutkemper"`) != 1 || strings.Index(home, `href="https://github.com/helmutkemper"`) < strings.Index(home, `<section id="contato">`) {
 		t.Errorf("the home page leads to the code of the site %d times and to his page at GitHub %d times; want 2, and 1 among the ways to reach him", strings.Count(home, `href="`+code+`"`), strings.Count(home, `href="https://github.com/helmutkemper"`))
 	}
-	if strings.Count(home[demos:end], "<li>") != 10 || strings.Count(home[maps:observability], "<li>") != 8 || strings.Count(home, `<div class="area"`) != 3 {
-		t.Errorf("the home page lists %d demonstrations, %d of them of maps, in %d areas; want 10, 8 and 3", strings.Count(home[demos:end], "<li>"), strings.Count(home[maps:observability], "<li>"), strings.Count(home, `<div class="area"`))
+	if strings.Count(home[demos:end], "<li>") != 9 || strings.Count(home[maps:observability], "<li>") != 8 || strings.Count(home, `<div class="area"`) != 2 {
+		t.Errorf("the home page lists %d demonstrations, %d of them of maps, in %d areas; want 9, 8 and 2", strings.Count(home[demos:end], "<li>"), strings.Count(home[maps:observability], "<li>"), strings.Count(home, `<div class="area"`))
 	}
 	for _, part := range []string{"<title>Helmut Kemper, desenvolvedor de software</title>", `<meta name="description" content="Helmut Kemper: 25 anos fazendo software rápido e barato de manter. Desenvolvedor, hoje principalmente em Go.`,
 		`<meta property="og:title" content="Helmut Kemper, desenvolvedor de software">`, `<meta property="og:description" content="25 anos fazendo software rápido e barato de manter.`, `<meta property="og:type" content="website">`} {
@@ -429,12 +437,12 @@ func TestPageAndPaths(t *testing.T) {
 	if bare := request(site, strings.TrimSuffix(gameAddress, "/")); bare.Code != http.StatusMovedPermanently || bare.Header().Get("Location") != gameAddress {
 		t.Errorf("the game without the slash: status %d, to %q", bare.Code, bare.Header().Get("Location"))
 	}
-	// The home page lists it, as something that is being made, before what
-	// is last in the list; the panel does not know of it.
-	listed := strings.Index(home, `<a class="title" href="`+gameAddress+`">Dirigir pelo mapa</a>`)
-	if listed < 0 || listed > strings.Index(home, "Rastreador de veículo") || listed < strings.Index(home, `href="/painel/onibus/"`) ||
-		!strings.Contains(home[listed:strings.Index(home, "Rastreador de veículo")], `<span class="state">Em desenvolvimento</span>`) || strings.Contains(panel, gameAddress) {
-		t.Error("the game should be in the list of the home page, as being made, after the demonstrations that are ready and before the last")
+	// The home page lists it, as something that is being made, the last of
+	// the maps; the panel does not know of it.
+	listed, after := strings.Index(home, `<a class="title" href="`+gameAddress+`">Dirigir pelo mapa</a>`), strings.Index(home, `<div class="area" id="observabilidade">`)
+	if listed < 0 || after < listed || listed < strings.Index(home, `href="/painel/onibus/"`) ||
+		!strings.Contains(home[listed:after], `<span class="state">Em desenvolvimento</span>`) || strings.Contains(panel, gameAddress) {
+		t.Error("the game should be in the list of the home page, as being made, after the demonstrations of the maps that are ready")
 	}
 	// Without a file of tiles, the only thing the page asks of another
 	// machine is the public style of the map.
@@ -736,8 +744,7 @@ func TestObservabilityPage(t *testing.T) {
 // page to link to.
 func TestDemonstrationsOfTheHomePage(t *testing.T) {
 	_, home := get(t, site(t), "GET", "/")
-	// Three lists, one for each area: the maps, the observability, the
-	// hardware.
+	// Two lists, one for each area: the maps and the observability.
 	var lists [][]string
 	all := ""
 	for _, rest := range strings.Split(home, `<ul class="demos">`)[1:] {
@@ -745,7 +752,7 @@ func TestDemonstrationsOfTheHomePage(t *testing.T) {
 		lists = append(lists, strings.Split(list, "<li>")[1:])
 		all += list
 	}
-	if len(lists) != 3 || len(lists[0]) != 8 || len(lists[1]) != 1 || len(lists[2]) != 1 {
+	if len(lists) != 2 || len(lists[0]) != 8 || len(lists[1]) != 1 {
 		t.Fatalf("%d lists of demonstrations: %v", len(lists), lists)
 	}
 	if strings.Count(all, `<span class="state ready">Pronta</span>`) != 8 || strings.Count(all, `<a class="title" href="/`) != 9 {
@@ -771,10 +778,9 @@ func TestDemonstrationsOfTheHomePage(t *testing.T) {
 		!strings.Contains(live, "O que este servidor respondeu desde que subiu") {
 		t.Errorf("the one of the observability: %s", live)
 	}
-	tracker := lists[2][0]
-	if !strings.Contains(tracker, `<span class="title">Rastreador de veículo</span>`) || !strings.Contains(tracker, `<span class="state">Em desenvolvimento</span>`) ||
-		strings.Contains(tracker, "<a ") || strings.Contains(tracker, "href") || strings.Contains(tracker, "Pronta") {
-		t.Errorf("the one of the hardware: %s", tracker)
+	// Every demonstration that is listed has a page to go to.
+	if strings.Count(all, "<li>") != 9 || strings.Count(all, `<a class="title" href="/`) != strings.Count(all, "<li>") {
+		t.Errorf("%d demonstrations listed, %d with a page", strings.Count(all, "<li>"), strings.Count(all, `<a class="title" href="/`))
 	}
 }
 

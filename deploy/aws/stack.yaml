@@ -19,6 +19,15 @@ Parameters:
     Default: main
     Description: Branch or tag to build.
     AllowedPattern: '^[A-Za-z0-9._/-]+$'
+  RepoCommit:
+    Type: String
+    Default: ''
+    Description: >-
+      The commit the branch was at when the stack was asked for. Nothing is
+      built from it: the machine builds what the branch has as it starts,
+      moments later. It is kept so that the scripts can tell, afterwards,
+      whether the branch has moved on since the machine was made.
+    AllowedPattern: '^$|^[0-9a-f]{40,64}$'
   InstanceType:
     Type: String
     Default: t4g.large

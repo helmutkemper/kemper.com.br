@@ -303,6 +303,14 @@ ROLLBACK_COMPLETE | *_FAILED)
 	# replace the machine, and the site and its certificate with it.
 	already_up="yes"
 	echo "the stack $stack is already up, as asked: nothing is created or changed"
+	# The machine builds the code once, as it starts. When the branch has
+	# moved on since, what is up is not what the branch has now.
+	up_from="$(parameter RepoCommit)"
+	case "$up_from" in
+	'' | *[!0-9a-f]*) ;;
+	"$remote_commit") ;;
+	*) echo "it was built from ${up_from:0:12}, and $ref is now at ${remote_commit:0:12}: to publish that, delete the stack and run this again:  $down" ;;
+	esac
 	;;
 esac
 
@@ -436,7 +444,7 @@ if [ "$already_up" = "no" ]; then
 		"RepoUrl=$repo_url" "RepoRef=$ref" "InstanceType=$instance_type" \
 		"HoursToLive=$hours" "AllowedCidr=$cidr" "MapBox=$bbox" "SystemImage=$system_image" \
 		"SiteName=$domain" "SiteAddressAllocation=$allocation" "SiteAddress=$address" "TestCertificate=$certificate" \
-		"VisitsKey=$visits_key" "TilesOnline=$tiles_online" "KeysMark=$keys_mark"; then
+		"VisitsKey=$visits_key" "TilesOnline=$tiles_online" "KeysMark=$keys_mark" "RepoCommit=$remote_commit"; then
 		echo "what failed, by the account of CloudFormation:" >&2
 		aws --region "$region" cloudformation describe-stack-events --stack-name "$stack" \
 			--query "StackEvents[?contains(ResourceStatus, 'FAILED')].[LogicalResourceId, ResourceStatusReason]" \

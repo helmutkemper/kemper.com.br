@@ -12,6 +12,11 @@
 # What it says is in Portuguese, the language of who it was made for; what
 # the scripts it calls say is in English, as everywhere in this repository.
 #
+# Its second choice, finding the site up as the choices ask, offers to
+# publish what the branch has now: a machine builds the code once, as it
+# starts, so to publish is to take it down and bring up another. It does the
+# two in one go, asked, and says first which commit is up and which is new.
+#
 # Its thirteenth choice looks over the whole account, in every region, with
 # account.sh, and tells what is the site's from what is not: the one to use
 # when the bill, or a message from AWS, speaks of something the site does
@@ -930,6 +935,85 @@ in_short() {
 	echo "$name, $2, $end, $(keys_in_words "$4")"
 }
 
+# stack_parameter says one of the things the stack of the site was asked for
+# with, as AWS keeps them.
+stack_parameter() {
+	aws --region "$region" cloudformation describe-stacks --stack-name "$stack" \
+		--query "Stacks[0].Parameters[?ParameterKey=='$1'].ParameterValue" --output text 2>/dev/null || true
+}
+
+# code_of_the_site finds out which commit the machine that is up was made
+# at, and which one its branch has now, and leaves them in $published and
+# $latest: empty when not known. A stack made before the commit was kept
+# has none, and without git or the internet the branch cannot be asked.
+published=""
+latest=""
+code_of_the_site() {
+	local from branch
+	from="$(stack_parameter RepoUrl)"
+	branch="$(stack_parameter RepoRef)"
+	published="$(stack_parameter RepoCommit)"
+	latest=""
+	case "$published" in
+	'' | *[!0-9a-f]*) published="" ;;
+	esac
+	case "$from" in
+	https://*) ;;
+	*) return 0 ;;
+	esac
+	command -v git >/dev/null 2>&1 || return 0
+	latest="$(GIT_TERMINAL_PROMPT=0 git -c credential.helper= ls-remote "$from" "$branch" 2>/dev/null | head -n 1 | cut -f 1 || true)"
+	case "$latest" in
+	'' | *[!0-9a-f]*) latest="" ;;
+	esac
+}
+
+# publish_again is for a site that is up as the choices ask: all that can be
+# new is the code. It says which code is up and which the branch has now,
+# what publishing takes, and asks. It is given the kind of certificate: 0
+# for a real one.
+publish_again() {
+	local here_at
+	code_of_the_site
+	echo "O site já está no ar com estas opções. O que pode haver de novo é o código."
+	if [ -n "$published" ] && [ "$published" = "$latest" ]; then
+		echo "Ele está na mesma versão do GitHub (${latest:0:12}): não há nada novo a publicar."
+	elif [ -n "$published" ] && [ -n "$latest" ]; then
+		echo "  no ar:      versão ${published:0:12}"
+		echo "  no GitHub:  versão ${latest:0:12}"
+	elif [ -n "$latest" ]; then
+		echo "O GitHub está na versão ${latest:0:12}. A máquina que está no ar foi feita antes de o menu"
+		echo "anotar de que versão: não dá para saber se é a mesma."
+	else
+		# Without the branch, a new machine has nothing to build: the one
+		# that is up is not taken down for it.
+		echo "Não foi possível ler a versão que está no GitHub agora: sem internet, ou sem git. Sem ela"
+		echo "uma máquina nova não teria o que montar, e por isso esta não é derrubada."
+		return 1
+	fi
+	# What is on this computer and was not sent is not on GitHub, and is not
+	# what a new machine builds.
+	here_at="$(git -C "$here" rev-parse HEAD 2>/dev/null || true)"
+	if [ -n "$here_at" ] && [ "$here_at" != "$latest" ]; then
+		echo "Atenção: este computador está na versão ${here_at:0:12}, que não é a do GitHub. O que não foi"
+		echo "enviado com git push não entra."
+	fi
+	if [ -n "$(git -C "$here" status --porcelain --untracked-files=no 2>/dev/null | head -n 1)" ]; then
+		echo "Atenção: há mudanças neste computador sem commit. Elas não entram."
+	fi
+	echo
+	echo "Publicar derruba a máquina e sobe outra: o site fica fora do ar de 10 a 15 minutos, e o que a"
+	echo "observabilidade conta recomeça. O IP fixo, se houver, continua reservado."
+	if [ -n "$domain" ] && [ "$1" = "0" ]; then
+		echo "A máquina nova pede outro certificado, e o Let's Encrypt dá 5 por semana para o mesmo nome."
+	fi
+	if [ -n "$published" ] && [ "$published" = "$latest" ]; then
+		confirmed "Derrubar e subir de novo assim mesmo?"
+	else
+		confirmed "Publicar o que está no GitHub?"
+	fi
+}
+
 # bring_up goes by what the head of the menu has just read from AWS.
 bring_up() {
 	needs_aws || return
@@ -974,22 +1058,36 @@ bring_up() {
 	# another size or another end. It is taken down first, and the fixed
 	# address stays. Hours that could not be read are not held against it:
 	# up.sh looks again, and says.
-	local asked_keys
+	local asked_keys replace="no"
 	asked_keys="$(mark_of_keys)"
-	if [ -n "$machine_state" ] && { [ "$site_name" != "$domain" ] || [ "$machine_type" != "$machine" ] ||
-		{ [ -n "$site_hours" ] && [ "$site_hours" != "$hours" ]; } || [ "$site_keys" != "$asked_keys" ]; }; then
-		# The same keys in kind and not in value read the same in words.
-		local other=""
-		if [ "$site_keys" != "$asked_keys" ] && [ "${site_keys%%-*}" = "${asked_keys%%-*}" ]; then other=" (outras)"; fi
-		echo "Já há uma máquina no ar, e ela não é a que as opções pedem:"
-		echo "  no ar:   $(in_short "$site_name" "$machine_type" "$site_hours" "$site_keys")"
-		echo "  pedida:  $(in_short "$domain" "$machine" "$hours" "$asked_keys")$other"
-		echo "Uma máquina no ar não muda de nome, de tamanho, de prazo nem de chaves: é preciso derrubá-la"
-		echo "e subir outra. O IP fixo, se houver, continua reservado."
-		if [ -n "$domain" ] && [ "$kind" = "0" ]; then
-			echo "A máquina nova pede outro certificado, e o Let's Encrypt dá 5 por semana para o mesmo nome."
+	if [ -n "$machine_state" ]; then
+		if [ "$site_name" != "$domain" ] || [ "$machine_type" != "$machine" ] ||
+			{ [ -n "$site_hours" ] && [ "$site_hours" != "$hours" ]; } || [ "$site_keys" != "$asked_keys" ]; then
+			# The same keys in kind and not in value read the same in words.
+			local other=""
+			if [ "$site_keys" != "$asked_keys" ] && [ "${site_keys%%-*}" = "${asked_keys%%-*}" ]; then other=" (outras)"; fi
+			echo "Já há uma máquina no ar, e ela não é a que as opções pedem:"
+			echo "  no ar:   $(in_short "$site_name" "$machine_type" "$site_hours" "$site_keys")"
+			echo "  pedida:  $(in_short "$domain" "$machine" "$hours" "$asked_keys")$other"
+			echo "Uma máquina no ar não muda de nome, de tamanho, de prazo nem de chaves: é preciso derrubá-la"
+			echo "e subir outra. O IP fixo, se houver, continua reservado."
+			if [ -n "$domain" ] && [ "$kind" = "0" ]; then
+				echo "A máquina nova pede outro certificado, e o Let's Encrypt dá 5 por semana para o mesmo nome."
+			fi
+			confirmed "Derrubar essa máquina e subir a nova?" || return
+			replace="yes"
+		elif [ "$machine_state" = "running" ] || [ "$machine_state" = "pending" ]; then
+			# The machine that is up is the one asked for, and builds its code
+			# once, as it starts: to publish what is new is to make another.
+			if ! publish_again "$kind"; then
+				echo
+				echo "Nada foi feito: o site continua no ar como estava."
+				return
+			fi
+			replace="yes"
 		fi
-		confirmed "Derrubar essa máquina e subir a nova?" || return
+	fi
+	if [ "$replace" = "yes" ]; then
 		echo
 		keep_visits || return
 		# The reminder stays through this: the site is coming back.
